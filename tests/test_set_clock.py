@@ -102,6 +102,9 @@ def test_nothing_is_sent_before_confirmation(
     [
         {"time": "2026-13-01T00:00:00"},
         {"time": "yesterday"},
+        {"time": "2027-03-04T05:06:07.500"},  # 秒未満は黙って切り捨てない
+        {"time": "2027-03-04"},
+        {"time": "2027-03-04T05:06:07+09:00"},
         {"time": "1800-01-01T00:00:00"},
         {"utc_offset": "+25:00"},
         {"utc_offset": "JST"},

@@ -68,6 +68,7 @@ _SET_CLOCK_RISK = (
     "and files saved on the instrument, and the previous setting is not kept."
 )
 _UTC_OFFSET_RE = re.compile(r"([+-])(\d{2}):(\d{2})")
+_WALL_CLOCK_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
 
 _RESTORE_SETUP_NOTE = (
     "The setup was restored. Settings have been replaced; read them back with "
@@ -1467,9 +1468,15 @@ class ControlService:
         target: datetime | None = None
         offset: timedelta | None = None
         if time is not None:
+            # 書式は YYYY-MM-DDTHH:MM:SS だけ(機器は秒単位。秒未満や日付だけを黙って
+            # 切り捨て・補わない)
             try:
-                target = datetime.fromisoformat(time)
-            except (TypeError, ValueError):
+                target = (
+                    datetime.fromisoformat(time)
+                    if isinstance(time, str) and _WALL_CLOCK_RE.fullmatch(time)
+                    else None
+                )
+            except ValueError:
                 target = None
             if target is None or target.tzinfo is not None or not 1900 <= target.year <= 2100:
                 raise _invalid(
