@@ -44,7 +44,10 @@ def test_models_are_frozen_dataclasses(model: type) -> None:
         ),
         (
             TriggerState,
-            ["type", "source", "level_v", "slope", "sweep_mode", "status", "settings"],
+            [
+                "type", "source", "level_v", "slope", "sweep_mode", "status", "settings",
+                "coupling", "noise_reject",
+            ],
         ),
         (MeasurementResult, ["name", "key", "value", "quality"]),
     ],

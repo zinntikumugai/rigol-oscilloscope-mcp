@@ -1176,6 +1176,8 @@ class FakeScope:
             "sweep": "AUTO",
             "holdoff": 8.0e-9,
             "position": 0.0,
+            "coupling": "DC",
+            "noise_reject": False,
         }
         #: 種別ごとのサブツリー状態(ニモニック → 属性辞書)
         self.trigger_subtrees: dict[str, dict] = {
@@ -1367,6 +1369,18 @@ class FakeScope:
             (
                 rf"{trigger}:{_mn('SWEep')}\s+{_VALUE}",
                 lambda m: self._set_trigger("sweep", self._enum(m.group(1), _SWEEPS)),
+            ),
+            (rf"{trigger}:{_mn('COUPling')}\?", lambda m: str(self.trigger["coupling"]).encode()),
+            (
+                rf"{trigger}:{_mn('COUPling')}\s+{_VALUE}",
+                lambda m: self._set_trigger(
+                    "coupling", self._enum(m.group(1), ("AC", "DC", "LFReject", "HFReject"))
+                ),
+            ),
+            (rf"{trigger}:{_mn('NREJect')}\?", lambda m: b"1" if self.trigger["noise_reject"] else b"0"),
+            (
+                rf"{trigger}:{_mn('NREJect')}\s+{_VALUE}",
+                lambda m: self._set_trigger("noise_reject", self._on_off(m.group(1))),
             ),
             (
                 rf"{trigger}:{_mn('HOLDoff')}\?",

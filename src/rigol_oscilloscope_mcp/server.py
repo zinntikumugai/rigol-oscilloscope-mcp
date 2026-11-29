@@ -729,6 +729,8 @@ def create_server(
         sweep_mode: str | None = None,
         holdoff_s: float | None = None,
         settings: dict | None = None,
+        coupling: str | None = None,
+        noise_reject: bool | None = None,
     ) -> dict:
         """Configure the trigger. Omitted items are left unchanged.
 
@@ -757,6 +759,11 @@ def create_server(
 
         source is "CH1"-"CH4", "EXT", "EXT5", "ACLINE" or "D0"-"D15";
         sweep_mode is auto / normal / single; holdoff_s is the rearm dead time.
+        coupling filters the trigger path: dc (default), ac (blocks DC),
+        lf_reject (blocks DC and low frequencies), hf_reject (blocks high
+        frequencies); noise_reject=true makes noise less likely to trigger (it
+        only has an effect with an analog channel as the source; the scope
+        accepts it either way). Both apply to every type.
         level_v and slope apply to the types that have a single source and level.
 
         settings keys per type (all optional):
@@ -833,6 +840,8 @@ def create_server(
             sweep_mode=sweep_mode,
             holdoff_s=holdoff_s,
             settings=settings,
+            coupling=coupling,
+            noise_reject=noise_reject,
         )
 
     # -- 測定の前提設定と統計(tools.md 14章 / Phase M4)---------------------

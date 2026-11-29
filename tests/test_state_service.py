@@ -23,8 +23,9 @@ from rigol_oscilloscope_mcp.service.state import (
 )
 from rigol_oscilloscope_mcp.testing import FakeScope, FakeTransport
 
-# get_state 全取得のクエリ数上限(ch 7×4 + timebase 4 + trigger 6 + acquisition 5 = 43)
-MAX_FULL_QUERIES = 44
+# get_state 全取得のクエリ数上限(ch 7×4 + timebase 4 + trigger 8 + acquisition 5 = 45)。
+# trigger の 8 は結合とノイズ除去(issue #99)の2本を含む
+MAX_FULL_QUERIES = 46
 
 
 def make_driver(scope: FakeScope, profile_name: str = "mho98") -> ScopeDriver:

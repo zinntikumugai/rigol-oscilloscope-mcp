@@ -612,6 +612,8 @@ class ControlService:
         sweep_mode: str | None = None,
         holdoff_s: float | None = None,
         settings: dict | None = None,
+        coupling: str | None = None,
+        noise_reject: bool | None = None,
     ) -> dict:
         """トリガを設定する(SAFE_WRITE)。未指定の項目は変更しない。
 
@@ -627,6 +629,8 @@ class ControlService:
                 "slope": slope,
                 "sweep_mode": sweep_mode,
                 "holdoff_s": holdoff_s,
+                "coupling": coupling,
+                "noise_reject": noise_reject,
                 "settings": settings,
             },
             actions=("settings",),
@@ -634,7 +638,8 @@ class ControlService:
         if not requested:
             raise _invalid(
                 "No item to change was specified (specify at least one of "
-                "type / source / level_v / slope / sweep_mode / holdoff_s / settings)",
+                "type / source / level_v / slope / sweep_mode / holdoff_s / coupling / "
+                "noise_reject / settings)",
                 {},
             )
 
@@ -649,6 +654,8 @@ class ControlService:
                 sweep_mode=sweep_mode,
                 holdoff_s=holdoff_s,
                 settings=settings,
+                coupling=coupling,
+                noise_reject=noise_reject,
             )
             after = get_trigger_dict(driver)
             record.after(after)
