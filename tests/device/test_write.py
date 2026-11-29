@@ -1349,6 +1349,9 @@ def afg_loopback(
     ch0 = get_channel_dict(driver, scope_channel)
     running0 = get_acquisition_dict(driver)["running"]
     _report(f"[before:{tag}] afg{afg_channel}={afg0} {scope_channel}={ch0} running={running0}")
+    if afg0["modulation"]["enabled"]:
+        # 変調がかかったままだと測る信号が変わり、変調の状態も戻しきれない
+        pytest.skip(f"AFG ch{afg_channel} の変調が有効(変調を切ってから流す)")
     try:
         yield afg_channel, scope_channel
     finally:
@@ -1356,10 +1359,13 @@ def afg_loopback(
         try:
             control.disable_afg(driver, afg_channel)
             driver.configure_afg(afg_channel, **_afg_restorable(afg0))
-            if afg0["output"]:
-                _enable_afg_confirmed(control, driver, generation, afg_channel)
         except Exception as exc:  # 復元は最後まで試みる
             failures.append(f"AFG ch{afg_channel}: {exc!r}")
+        if afg0["output"]:
+            try:  # 設定の復元が失敗しても出力の ON は戻す
+                _enable_afg_confirmed(control, driver, generation, afg_channel)
+            except Exception as exc:
+                failures.append(f"AFG ch{afg_channel} output: {exc!r}")
         try:
             _restore_channel(control, driver, generation, ch0, tag, channel=scope_channel)
         except Exception as exc:  # AFG の結果も必ず報告する
