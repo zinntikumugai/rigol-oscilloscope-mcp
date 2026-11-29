@@ -1062,7 +1062,7 @@ MATH演算の現在設定を読む。**書き込みは一切行わず**、表示
 
 ## 15. トリガ種別(Phase M5)
 
-MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標準搭載の11種**を `configure_trigger` の `type` + `settings` で開放している(オプション必須の IIS / FlexRay / MIL-STD-1553 は導入済みのときだけ使える(issue #74、下記)。用途が限定的な Video は対象外)。
+MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標準搭載の非シリアル12種**(video は issue #100 で追加)とシリアル5種を `configure_trigger` の `type` + `settings` で開放している(オプション必須の IIS / FlexRay / MIL-STD-1553 は導入済みのときだけ使える(issue #74、下記)。Video は issue #100 で追加)。
 
 新Toolは増やしていない。種別ごとの引数差は `configure_decode` と同じ `settings` オブジェクトで吸収する。
 
@@ -1081,6 +1081,7 @@ MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標
 | `setup_hold` | **セットアップ/ホールド違反** | `data_source` / `clock_source` / `slope` / `pattern`(high/low)/ `when`(setup/hold/both)/ `setup_time_s` / `hold_time_s` / `data_level_v` / `clock_level_v` |
 | `pattern` | 複数chの論理状態の組み合わせ | `source` / `level_v` / **`pattern`(ch別のリスト。`["high","low","ignore","ignore"]`)** |
 | `nth_edge` | アイドル後のN番目のエッジ | `source` / `level_v` / `slope` / `idle_time_s` / `edge_number`(1〜65535) |
+| `video` | 映像信号の同期(issue #100) | `source`(CH1〜CH4)/ `polarity` / `mode`(`odd_field` / `even_field` / `line` / `all_lines`)/ `standard`(`pal_secam` / `ntsc` / `480p` / `576p` / `720p60`〜`720p24` / `1080p60`〜`1080p24` / `1080i60` / `1080i50`)/ `line`(規格の行数まで: PAL/SECAM・576p 625、NTSC・480p 525、720p 750、1080 1125。**超えると機器は黙って上限へ丸めるので送信前に拒否**)/ `level_v`。規格は行番号より先に送る |
 | `uart` | RS232/UARTの**エラーフレーム・特定データ** | `source` / `level_v` / `polarity` / `when`(start/error/check_error/data)/ `baud_bps` / `user_baud_bps` / `data_bits`(5-8)/ `stop_bits`(1/1.5/2)/ `parity`(even/odd/none)/ `data` |
 | `i2c` | I2Cの**NACK・特定アドレス/データ** | `clock_source` / `clock_level_v` / `data_source` / `data_level_v` / `when`(start/restart/stop/nack/address/data/address_data)/ `address_bits`(7/8/10)/ `address` / `direction`(read/write/both)/ `data_bytes`(1-5)/ `data` |
 | `spi` | SPIの**特定コマンド・データ値** | `clock_source` / `clock_level_v` / `clock_slope` / `data_source` / `data_level_v` / `cs_source` / `cs_level_v` / `cs_polarity`(high/low)/ `when`(cs/timeout)/ `timeout_s` / `data_bits`(4-32)/ `data` |

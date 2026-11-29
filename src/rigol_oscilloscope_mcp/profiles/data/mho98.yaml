@@ -119,10 +119,10 @@ dialect:
     phase_rise_fall: RFPHase
     phase_fall_rise: FRPHase
     phase_fall_fall: FFPHase
-  # トリガ種別(ガイド3.27.1 の :TRIGger:MODE の値)。標準搭載のみ宣言する。
-  # **video はロードマップで低優先、iis / flexray / m1553 はライセンス必須の
-  # ため意図的に不在** — 不在がそのままゲート(4.2の原則)。
-  # シリアル系(rs232 / iic / spi / can / lin)はM5後半で追加する。
+  # トリガ種別(ガイド3.27.1 の :TRIGger:MODE の値)。標準搭載のみ宣言する(17種:
+  # 非シリアル12 + シリアル5。video は issue #100 で追加)。**iis / flexray / m1553 は
+  # ライセンス必須のためここには置かず**、trigger_option_types で導入済みのときだけ
+  # 使う — 不在がそのままゲート(4.2の原則)。
   #
   # **罠**: MODEのトークンとサブツリー名が一致しない種別が2つある。
   #   window     → MODEは WINDow(単数)/ サブツリーは :TRIGger:WINDows(複数)
@@ -149,6 +149,8 @@ dialect:
     delay: DELay
     setup_hold: SETup
     nth_edge: NEDGe
+    # ビデオ(ガイド3.27.11。issue #100)。信号源が無いので実機検証は設定の往復まで
+    video: VIDeo
     # シリアルバス(ガイド3.27.20-24)。デコード側の :BUS<n>:MODE とは
     # **別サブシステム**。トリガは機器がハードウェアで条件判定する
     uart: RS232
@@ -257,6 +259,25 @@ dialect:
     either: RFALl
   # **同じ POSitive/NEGative でも意味が違うので表を分ける。**
   # polarity はパルスの正負(正パルス / 負パルス)、slope はエッジの向き
+  # ビデオトリガ(3.27.11.3 / 3.27.11.5)。読み戻しは短形(ODDF / ALIN / PALS 等)
+  trigger_video_modes: {odd_field: ODDField, even_field: EVENfield, line: LINE, all_lines: ALINes}
+  trigger_video_standards:
+    pal_secam: PALSecam
+    ntsc: NTSC
+    480p: 480P
+    576p: 576P
+    720p60: 720P60
+    720p50: 720P50
+    720p30: 720P30
+    720p25: 720P25
+    720p24: 720P24
+    1080p60: 1080P60
+    1080p50: 1080P50
+    1080p30: 1080P30
+    1080p25: 1080P25
+    1080p24: 1080P24
+    1080i60: 1080I60
+    1080i50: 1080I50
   trigger_polarities: # 3.27.9.2 / 3.27.10.2 / 3.27.15.2
     positive: POSitive
     negative: NEGative

@@ -495,3 +495,10 @@ BUS2 を IIS モードにして **`:BUS2:THReshold? I2SClk`**(ガイド3.4.9 に
 - 読み取り: `:TRIGger:COUPling?` → `DC`、`:TRIGger:NREJect?` → `0`(No error)
 - write(`-k trigger_coupling`): `ac` / `lf_reject` / `hf_reject` / `dc` を書いて読み戻し(短形 `AC` / `LFR` / `HFR` / `DC`)、ノイズ除去の ON / OFF も往復 → **4 passed**。トリガの後片付け(`trigger_before`)も結合とノイズ除去を戻すようにした。`-k trigger` 全体で 30 passed、前後比較の戻し忘れ0件
 - ガイド3.27.6 は「ノイズ除去はアナログchがソースのときだけ有効」だが、**エッジのソースを D0 にしても `:TRIGger:NREJect` の読み書きは No error**(結合 `:COUPling` も同じ)。後片付けや `get_trigger` がソースに関係なく読み書きしても機器は拒否しない。なお `:TRIGger:EDGE:SOURce EXT` は `-222`(この機種には外部トリガ入力が無い)
+
+## 25. ビデオトリガ(issue #100、2026-11-29)
+
+- 読み取り6本(`:TRIGger:VIDeo:SOURce` / `:POLarity` / `:MODE` / `:LINE` / `:STANdard` / `:LEVel`)はすべて No error。初期値: CHAN1 / POS / ALIN / 1 / NTSC / 0V
+- **規格の範囲を超える行番号はエラーにならず上限へ丸められる**(NTSC で `LINE 600` → 読み戻し 525)。規格を切り替えると行番号も新しい規格の上限へ丸められる(1080I60 の 1100 → NTSC で 525)→ 送信前に規格の範囲で拒否する
+- write: 全種別の往復テストに `video`(PAL/SECAM・300行・`line`・負極性)を加え **1 passed**。信号源が無いので設定の往復まで。試験で変えたビデオの配下(極性・モード・規格・行)は元の値へ戻した
+

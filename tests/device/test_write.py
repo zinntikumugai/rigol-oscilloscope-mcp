@@ -2227,7 +2227,7 @@ def test_get_trigger_position_is_read_only(driver: ScopeDriver) -> None:
     assert position is None or isinstance(position, float)
 
 
-# 種別ごとの代表設定。**全16種を実機へ送る**(3種だけの確認では
+# 種別ごとの代表設定。**全17種を実機へ送る**(3種だけの確認では
 # pattern / duration / lin の応答形式の違いを取り逃がした)。
 TRIGGER_PROBES: dict[str, dict] = {
     "edge": {"slope": "falling"},
@@ -2241,6 +2241,8 @@ TRIGGER_PROBES: dict[str, dict] = {
     "delay": {"when": "between", "lower_time_s": 1e-6},
     "setup_hold": {"when": "both", "setup_time_s": 3e-6, "hold_time_s": 2e-6},
     "nth_edge": {"edge_number": 5, "idle_time_s": 2e-6},
+    # ビデオ(issue #100)。行番号の範囲は規格で決まる(PAL/SECAM は 1-625)
+    "video": {"standard": "pal_secam", "line": 300, "mode": "line", "polarity": "negative"},
     "uart": {"when": "data", "baud_bps": 115200, "data_bits": 7, "stop_bits": 2},
     "i2c": {"when": "address", "address_bits": 10, "address": 300},
     "spi": {"when": "timeout", "timeout_s": 2e-5, "data_bits": 12},
@@ -2256,7 +2258,7 @@ def test_configure_trigger_every_type_round_trips(
     trigger_before: dict,
     trigger_type: str,
 ) -> None:
-    """**全16種**の往復。取り込みを止めることも出力に触れることもない。
+    """**全17種**の往復。取り込みを止めることも出力に触れることもない。
 
     復元は fixture が元の種別・設定へ戻す。**種別を切り替えるとトリガレベルが
     サブツリー間で伝播する**ため、復元は種別を先に戻してから設定を書く

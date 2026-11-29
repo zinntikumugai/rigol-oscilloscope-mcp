@@ -336,6 +336,29 @@ _TRIGGER_RUNT_ITEMS: tuple[tuple[str, str, object], ...] = (
     ("level_a_v", ":ALEVel", "number"),
     ("level_b_v", ":BLEVel", "number"),
 )
+#: ビデオ(ガイド3.27.11。issue #100)。ソースはアナログchのみ。**行番号の範囲は規格で
+#: 決まる**(PAL/SECAM 1-625、NTSC 1-525、1080系 1-1125 …)ので規格を先に送る。実機実測:
+#: 範囲外は**エラーにならず黙って上限へ丸められる**ので、規格の範囲はホストで確かめる
+#: (`configure_trigger`)
+_TRIGGER_VIDEO_ITEMS: tuple[tuple[str, str, object], ...] = (
+    ("source", ":SOURce", "achannel"),
+    ("polarity", ":POLarity", ("enum", "trigger_polarities", "the video polarity")),
+    ("mode", ":MODE", ("enum", "trigger_video_modes", "the video sync type")),
+    ("standard", ":STANdard", ("enum", "trigger_video_standards", "the video standard")),
+    ("line", ":LINE", ("int", 1, 1125)),
+    ("level_v", ":LEVel", "number"),
+)
+
+
+def _video_lines(standard: str) -> int:
+    """ビデオ規格の行数(ガイド3.27.11.4)。"""
+    if standard.startswith("1080"):
+        return 1125
+    if standard.startswith("720"):
+        return 750
+    return 625 if standard in ("pal_secam", "576p") else 525
+
+
 #: **サブツリーは `:WINDows`(複数)。`:TRIGger:MODE` の値は `WINDow`(単数)**
 _TRIGGER_WINDOW_ITEMS: tuple[tuple[str, str, object], ...] = (
     ("source", ":SOURce", "tsource"),
@@ -505,6 +528,7 @@ _TRIGGER_SUBTREES: dict[str, tuple[str, tuple[tuple[str, str, object], ...]]] = 
     "delay": (":TRIGger:DELay", _TRIGGER_DELAY_ITEMS),
     "setup_hold": (":TRIGger:SHOLd", _TRIGGER_SHOLD_ITEMS),
     "nth_edge": (":TRIGger:NEDGe", _TRIGGER_NEDGE_ITEMS),
+    "video": (":TRIGger:VIDeo", _TRIGGER_VIDEO_ITEMS),
     "uart": (":TRIGger:RS232", _TRIGGER_RS232_ITEMS),
     "i2c": (":TRIGger:IIC", _TRIGGER_IIC_ITEMS),
     "spi": (":TRIGger:SPI", _TRIGGER_SPI_ITEMS),
@@ -2579,6 +2603,20 @@ class ScopeDriver:
                     "pass both to change them together",
                     {"user_bits": int(user), "data_bits": int(width)},
                 )
+        if subtree_name == "video" and merged.get("line") is not None:
+            # 実機実測: 規格の範囲を超える行番号はエラーにならず上限へ丸められる
+            # (NTSC で 600 → 525)。規格(指定が無ければ現在の規格)の範囲で先に拒否する
+            standard = merged.get("standard")
+            if standard is None:
+                _, from_standard = self._afg_enum("trigger_video_standards", "the video standard")
+                standard = from_standard(self.session.query(f"{prefix}:STANdard?"))
+            standard = str(standard).strip().lower()  # 変換器と同じく大小・空白を問わない
+            limit = _video_lines(standard)
+            if not 1 <= int(merged["line"]) <= limit:
+                raise _invalid(
+                    f"line must be 1-{limit} for the {standard} standard: {merged['line']!r}",
+                    {"line": merged["line"], "standard": standard, "max": limit},
+                )
         common = self._command_plan(
             ":TRIGger",
             0,
@@ -2606,6 +2644,10 @@ class ScopeDriver:
                 self._settle(settle_s)
         for key, set_cmd, query, from_scpi in plan + common:
             applied[key] = from_scpi(self.session.set_and_verify(set_cmd, query))
+        if subtree_name == "video" and "standard" in applied and "line" not in applied:
+            # 規格を変えると行番号は新しい規格の上限へ黙って丸められる(実機実測)。
+            # 変わったかもしれない値を返す(requested / applied の両方を返す原則)
+            applied["line"] = int(parse_nr3(self.session.query(f"{prefix}:LINE?")))
         return applied
 
     def _settle(self, seconds: float) -> None:

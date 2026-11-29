@@ -247,6 +247,7 @@ _TRIGGER_MODES = (
     "DELay",
     "SETup",
     "NEDGe",
+    "VIDeo",
     "RS232",
     "IIC",
     "SPI",
@@ -343,6 +344,18 @@ _TRIGGER_SUBTREE_PROPS: dict[str, tuple[tuple[str, str, object, object], ...]] =
         ("level", "LEVel", "nr3", 0.0),
         ("slope", "SLOPe", ("POSitive", "NEGative", "RFALl"), "POS"),
         ("time", "TIME", "nr3", 1.0e-6),
+    ),
+    "VIDeo": (
+        ("source", "SOURce", tuple(f"CHANnel{n}" for n in range(1, 5)), "CHAN1"),
+        ("polarity", "POLarity", _POLARITIES, "POS"),
+        ("mode", "MODE", ("ODDField", "EVENfield", "LINE", "ALINes"), "ALIN"),
+        ("line", "LINE", ("int", 1, 1125), 1),
+        ("standard", "STANdard", (
+            "PALSecam", "NTSC", "480P", "576P", "720P60", "720P50", "720P30", "720P25",
+            "720P24", "1080P60", "1080P50", "1080P30", "1080P25", "1080P24", "1080I60",
+            "1080I50",
+        ), "NTSC"),
+        ("level", "LEVel", "nr3", 0.0),
     ),
     "RUNT": (
         ("source", "SOURce", _TRIGGER_SOURCES, "CHAN1"),
@@ -1948,11 +1961,35 @@ class FakeScope:
         表から機械生成する。手書きで足すと種別の数だけ線形に増えるため、
         バス側(`_BUS_PROTOCOL_PROPS`)と同じ方式にしている。
 
-        表に無いサブツリー(`:TRIGger:VIDeo` / シリアル系 / オプション系)は
-        どのパターンにも一致せず、実機同様に沈黙する。
+        表に無いサブツリーはどのパターンにも一致せず、実機同様に沈黙する。
+        ビデオ(`:TRIGger:VIDeo`。issue #100)は表に載せ、行番号の丸め(規格の上限へ
+        黙って丸める実機の挙動)だけ専用のハンドラで先に受ける。
         """
         trigger = rf":?{_mn('TRIGger')}"
         entries: list[tuple[str, Callable]] = []
+        # ビデオ: 範囲外の行番号や規格の変更は、黙って規格の上限へ丸める(実機実測)
+        video = self.trigger_subtrees["VIDeo"]
+
+        def video_limit() -> int:
+            standard = str(video["standard"])
+            if standard.startswith("1080"):
+                return 1125
+            if standard.startswith("720"):
+                return 750
+            return 625 if standard in ("PALS", "576P") else 525
+
+        def video_line(token: str) -> None:
+            video["line"] = max(1, min(self._int(token), video_limit()))
+
+        def video_standard(token: str) -> None:
+            video["standard"] = self._enum(token, _TRIGGER_SUBTREE_PROPS["VIDeo"][4][2])
+            video["line"] = min(int(video["line"]), video_limit())
+
+        video_head = rf"{trigger}:{_mn('VIDeo')}"
+        entries += [
+            (rf"{video_head}:{_mn('LINE')}\s+{_VALUE}", lambda m: video_line(m.group(1))),
+            (rf"{video_head}:{_mn('STANdard')}\s+{_VALUE}", lambda m: video_standard(m.group(1))),
+        ]
         for name, props in _TRIGGER_SUBTREE_PROPS.items():
             head = rf"{trigger}:{_mn(name)}"
             entries += self._prop_entries(head, props, self.trigger_subtrees[name])
