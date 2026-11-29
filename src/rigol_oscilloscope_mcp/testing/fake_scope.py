@@ -1457,7 +1457,7 @@ class FakeScope:
             ),
             (
                 rf"{waveform}:{_mn('DATA')}\?",
-                lambda m: _block(self._waveform_payload),
+                lambda m: _block(self._frame_payload()),
             ),
             # 設定一式(3.24.20)。実機は CRC32 + 長さのヘッダつきバイナリ
             (rf":?{_mn('SYSTem')}:{_mn('SETup')}\?", lambda m: _block(self._setup_bytes())),
@@ -1749,6 +1749,7 @@ class FakeScope:
                 self.error_queue.append(OUT_OF_RANGE)
                 return
             state["current"] = value
+            state["selected"] = True
 
         def stamp() -> bytes:
             # 実機の書式(`0.0000s` / `205.99ms` / `1.6474s`)。間隔は設定より約3%長い
@@ -2249,7 +2250,17 @@ class FakeScope:
 
     def _set_acquisition(self, state: str) -> None:
         self.acquisition = state
+        if state != "STOP":
+            self.recording["selected"] = False  # 取り込みを再開したらライブ波形に戻る
         return None
+
+    def _frame_payload(self) -> bytes:
+        """`:WAVeform:DATA?` の中身。録ったフレームを選んでいれば、そのフレームの波形
+        (フェイクではフレーム番号ぶん値をずらす。実機は選んだフレームを返す。V-1)。"""
+        if not self.recording.get("selected"):
+            return self._waveform_payload
+        shift = self.recording["current"]
+        return bytes(min(255, b + shift) for b in self._waveform_payload)
 
     # -- 内部: デコードバス -----------------------------------------------
 

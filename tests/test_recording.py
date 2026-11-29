@@ -244,3 +244,23 @@ def test_stopping_while_another_call_waits_is_not_reported_as_completed(
 
     assert result["completed"] is False
     assert result["interrupted"] is True
+
+
+def test_selected_frame_changes_what_the_waveform_read_returns(
+    driver: ScopeDriver, control: ControlService
+) -> None:
+    """**V-1**: 録ったフレームを選ぶと `:WAVeform:DATA?` がそのフレームを返す。
+    フェイクはフレームごとに波形をずらすので、選んだフレームで読み出しが変わる。"""
+    from rigol_oscilloscope_mcp.config import Config
+    from rigol_oscilloscope_mcp.service.waveform import read_samples
+
+    driver.configure_recording(enabled=True, frames=10, interval_s=0.1)
+    control.record(driver, "start", wait_s=5.0)
+
+    driver.select_recorded_frame(2)
+    second = read_samples(driver, Config(), "CH1").samples
+    driver.select_recorded_frame(9)
+    ninth = read_samples(driver, Config(), "CH1").samples
+
+    assert second != ninth
+    assert sum(ninth) / len(ninth) > sum(second) / len(second)
