@@ -91,7 +91,8 @@ AFG_NO_FREQUENCY = ("dc", "noise")
 #: 出力ON検証(PR-AFG2)の**追加ゲート**。device_write の2重ゲートに加えて必要で、
 #: 「AFG出力に何も接続していない」ことを人が確認したうえでのみ渡す
 AFG_OUTPUT_ENV = "RIGOL_TEST_ALLOW_AFG_OUTPUT"
-#: ループバック(AFG出力 → CH1 をBNCケーブルで接続)検証の**さらに追加のゲート**
+#: ループバック(AFG出力 → オシロの入力をBNCケーブルで接続)検証の**さらに追加の
+#: ゲート**。値は配線(`_loopback_pairs`)
 AFG_LOOPBACK_ENV = "RIGOL_TEST_AFG_LOOPBACK"
 
 #: 出力ONで出す信号(開放でもループバックでも同じ: 1 kHz / 1 Vpp / オフセット0)
@@ -99,7 +100,8 @@ AFG_OUTPUT_WAVEFORM = "sine"
 AFG_OUTPUT_FREQUENCY_HZ = 1000.0
 AFG_OUTPUT_AMPLITUDE_VPP = 1.0
 
-#: ループバック時の観測条件(物理結線: AFG1(G1)→BNC→CH2。CH1はプローブ補償専用)
+#: ループバック時の観測条件。`RIGOL_TEST_AFG_LOOPBACK=1`(従来の値)の受けのch
+#: (当時の配線: AFG1(G1)→BNC→CH2。CH1はプローブ補償専用)
 LOOPBACK_CHANNEL = "CH2"
 LOOPBACK_SCALE_V_PER_DIV = 0.5
 #: 画面レコード長 = 10 div × 5 ms = 50 ms → FFT分解能 ≈ 20 Hz = 1 kHzの2%。
@@ -115,9 +117,14 @@ requires_afg_output = pytest.mark.skipif(
     os.environ.get(AFG_OUTPUT_ENV) != "1",
     reason=f"{AFG_OUTPUT_ENV}=1 が未設定(AFG出力ONは明示ゲートの下でのみ行う)",
 )
+#: 配線の書式(`1` は従来の AFG1 → CH2。それ以外は `1:CH1,2:CH2` の形)
+_LOOPBACK_PATTERN = re.compile(r"1|\d:CH\d(,\d:CH\d)*")
 requires_afg_loopback = pytest.mark.skipif(
-    os.environ.get(AFG_LOOPBACK_ENV) != "1",
-    reason=f"{AFG_LOOPBACK_ENV}=1 が未設定(AFG出力→CH1のBNC接続が必要)",
+    not _LOOPBACK_PATTERN.fullmatch(os.environ.get(AFG_LOOPBACK_ENV, "").replace(" ", "").upper()),
+    reason=(
+        f"{AFG_LOOPBACK_ENV} が未設定(AFG出力→オシロのBNC接続が必要。配線を "
+        "'1:CH1,2:CH2' の形で渡す。'1' は AFG1 → CH2)"
+    ),
 )
 
 #: MATH演算の検証チャンネルと表示周波数範囲(表示・解析層のみに効く)
@@ -986,6 +993,25 @@ def test_configure_decode_parallel_user_bus_set_and_readback(
 # -- 10. 信号発生(出力は一切ONにしない)-------------------------------------
 
 
+def _afg_restorable(config: dict) -> dict:
+    """`get_afg_config` の値のうち `configure_afg` で書き戻す項目(出力と変調を除く)。"""
+    restore = {
+        key: config[key]
+        for key in (
+            "waveform",
+            "impedance",
+            "amplitude_vpp",
+            "offset_v",
+            "phase_deg",
+            "duty_percent",
+            "symmetry_percent",
+        )
+    }
+    if config["waveform"] not in AFG_NO_FREQUENCY:
+        restore["frequency_hz"] = config["frequency_hz"]
+    return restore
+
+
 @pytest.fixture
 def afg_before(request: pytest.FixtureRequest, driver: ScopeDriver) -> Iterator[dict]:
     """AFG ch1 の現在設定を控え、teardownで必ず書き戻す。
@@ -1001,20 +1027,7 @@ def afg_before(request: pytest.FixtureRequest, driver: ScopeDriver) -> Iterator[
     try:
         yield before
     finally:
-        restore = {
-            key: before[key]
-            for key in (
-                "waveform",
-                "impedance",
-                "amplitude_vpp",
-                "offset_v",
-                "phase_deg",
-                "duty_percent",
-                "symmetry_percent",
-            )
-        }
-        if before["waveform"] not in AFG_NO_FREQUENCY:
-            restore["frequency_hz"] = before["frequency_hz"]
+        restore = _afg_restorable(before)
 
         failure: Exception | None = None
         try:
@@ -1177,25 +1190,6 @@ def _enable_afg_confirmed(
     return control.enable_afg(driver, generation, channel, confirm_token=token)
 
 
-@pytest.fixture
-def loopback_channel_before(
-    request: pytest.FixtureRequest,
-    control: ControlService,
-    driver: ScopeDriver,
-    generation: int,
-) -> Iterator[dict]:
-    """ループバック受信チャンネル(CH2)の現在値を控え、teardownで必ず復元する。"""
-    before = get_channel_dict(driver, LOOPBACK_CHANNEL)
-    tag = request.node.name
-    _report(f"[before:{tag}] {LOOPBACK_CHANNEL}={before}")
-    try:
-        yield before
-    finally:
-        _restore_channel(
-            control, driver, generation, before, tag, channel=LOOPBACK_CHANNEL
-        )
-
-
 @requires_afg_output
 def test_enable_afg_output_open_circuit(
     control: ControlService,
@@ -1237,30 +1231,48 @@ def test_enable_afg_output_open_circuit(
     assert driver.get_afg_config(AFG_CHANNEL)["output"] is False
 
 
+def _loopback_pairs() -> list[tuple[int, str]]:
+    """`RIGOL_TEST_AFG_LOOPBACK` の配線(`"1:CH1,2:CH2"` = AFGのch:受けのch)。
+
+    従来の `"1"` は AFG1 → CH2 の配線として扱う(test_afg_loopback_fft の前提)。
+    """
+    value = os.environ.get(AFG_LOOPBACK_ENV, "").replace(" ", "").upper()
+    if not _LOOPBACK_PATTERN.fullmatch(value):
+        return []  # 未設定・書式違いはゲートが skip する(収集時に落とさない)
+    if value == "1":
+        return [(AFG_CHANNEL, LOOPBACK_CHANNEL)]
+    pairs = []
+    for part in filter(None, (p.strip() for p in value.split(","))):
+        afg, _, scope = part.partition(":")
+        pairs.append((int(afg), scope.strip().upper()))
+    return pairs
+
+
 @requires_afg_output
 @requires_afg_loopback
+@pytest.mark.parametrize("afg_loopback", _loopback_pairs(), indirect=True)
 def test_afg_loopback_fft(
     control: ControlService,
     driver: ScopeDriver,
     device_config: Config,
     generation: int,
-    afg_before: dict,
-    loopback_channel_before: dict,
+    afg_loopback: tuple[int, str],
     timebase_before: dict,
     trigger_before: dict,
 ) -> None:
-    """AFG1出力→CH2のBNCループバックで、出した周波数をFFTで取り戻せることを見る。
+    """AFG出力→オシロのBNCループバックで、出した周波数をFFTで取り戻せることを見る。
 
-    要ケーブル(2重ゲートに加えて `RIGOL_TEST_AFG_LOOPBACK=1`)。取り込みは
+    要ケーブル(2重ゲートに加えて `RIGOL_TEST_AFG_LOOPBACK` に配線。`1:CH1,2:CH2` の
+    形で、組ごとに1回ずつ流れる。`1` は従来の AFG1 → CH2)。取り込みは
     single ではなく run → 待ち → stop で行う: トリガ源は変更しない方針のため、
     未トリガでも画面が更新されるよう sweep を auto にして掃引を保証する
     (FFTは位相に依らないので、トリガの有無は周波数の判定に影響しない)。
     """
-    assert afg_before["output"] is False
-
+    afg_channel, scope_channel = afg_loopback
+    control.disable_afg(driver, afg_channel)
     control.configure_afg(
         driver,
-        AFG_CHANNEL,
+        afg_channel,
         waveform=AFG_OUTPUT_WAVEFORM,
         frequency_hz=AFG_OUTPUT_FREQUENCY_HZ,
         amplitude_vpp=AFG_OUTPUT_AMPLITUDE_VPP,
@@ -1269,7 +1281,7 @@ def test_afg_loopback_fft(
     control.configure_channel(
         driver,
         generation,
-        LOOPBACK_CHANNEL,
+        scope_channel,
         enabled=True,
         scale_v_per_div=LOOPBACK_SCALE_V_PER_DIV,
         coupling="DC",
@@ -1279,7 +1291,7 @@ def test_afg_loopback_fft(
     control.configure_trigger(driver, sweep_mode="auto")
 
     try:
-        result = _enable_afg_confirmed(control, driver, generation)
+        result = _enable_afg_confirmed(control, driver, generation, afg_channel)
         assert result["state"]["output"] is True
 
         control.run(driver)
@@ -1287,10 +1299,13 @@ def test_afg_loopback_fft(
         control.stop(driver)
 
         analysis = analyze_waveform(
-            driver, device_config, LOOPBACK_CHANNEL, analyses=["fft"]
+            driver, device_config, scope_channel, analyses=["fft"]
         )
     finally:
-        off = control.disable_afg(driver, AFG_CHANNEL)
+        try:
+            off = control.disable_afg(driver, afg_channel)
+        finally:
+            control.run(driver)  # 後続のケースが止まった波形を測らないよう再開する
         _report(f"[afg-loopback] OFF state={off['state']}")
 
     fft = analysis["fft"]
@@ -1308,6 +1323,135 @@ def test_afg_loopback_fft(
         AFG_OUTPUT_FREQUENCY_HZ, rel=LOOPBACK_TOLERANCE
     )
     assert off["state"]["output"] is False
+
+
+#: 帰還検証(issue #13)で出す信号
+FEEDBACK_CASES = (
+    # (波形, 周波数Hz, 振幅Vpp, オフセットV, デューティ%)
+    ("sine", 1000.0, 1.0, 0.2, None),
+    ("square", 2000.0, 1.0, 0.0, 30.0),
+)
+
+
+@pytest.fixture
+def afg_loopback(
+    request: pytest.FixtureRequest,
+    control: ControlService,
+    driver: ScopeDriver,
+    generation: int,
+) -> Iterator[tuple[int, str]]:
+    """配線1組(AFGのch, 受けのch)の AFG 設定(出力の ON/OFF を含む)・受けのch・
+    取り込みの RUN/STOP を控え、teardownで必ず戻す。**出力が元から ON でも始め
+    られる**(ループバックの配線を人が用意した前提のゲートの下なので)。"""
+    afg_channel, scope_channel = request.param
+    tag = request.node.name
+    afg0 = driver.get_afg_config(afg_channel)
+    ch0 = get_channel_dict(driver, scope_channel)
+    running0 = get_acquisition_dict(driver)["running"]
+    _report(f"[before:{tag}] afg{afg_channel}={afg0} {scope_channel}={ch0} running={running0}")
+    if afg0["modulation"]["enabled"]:
+        # 変調がかかったままだと測る信号が変わり、変調の状態も戻しきれない
+        pytest.skip(f"AFG ch{afg_channel} の変調が有効(変調を切ってから流す)")
+    try:
+        yield afg_channel, scope_channel
+    finally:
+        failures: list[str] = []
+        settings_restored = False
+        try:
+            control.disable_afg(driver, afg_channel)
+            driver.configure_afg(afg_channel, **_afg_restorable(afg0))
+            current = driver.get_afg_config(afg_channel)
+            settings_restored = all(
+                _same(current[key], value) for key, value in _afg_restorable(afg0).items()
+            )
+            if not settings_restored:
+                failures.append(f"AFG ch{afg_channel}: settings did not return to {afg0}")
+        except Exception as exc:  # 復元は最後まで試みる
+            failures.append(f"AFG ch{afg_channel}: {exc!r}")
+        if afg0["output"]:
+            if settings_restored:
+                try:
+                    _enable_afg_confirmed(control, driver, generation, afg_channel)
+                except Exception as exc:
+                    failures.append(f"AFG ch{afg_channel} output: {exc!r}")
+            else:
+                # 元の設定に戻せなかったら出力は OFF のままにする(テスト用の波形を
+                # つながっている回路へ出さない。安全側)
+                failures.append(f"AFG ch{afg_channel}: output left OFF because settings were not restored")
+        try:
+            _restore_channel(control, driver, generation, ch0, tag, channel=scope_channel)
+        except Exception as exc:  # AFG の結果も必ず報告する
+            failures.append(f"{scope_channel}: {exc!r}")
+        try:
+            (control.run if running0 else control.stop)(driver)
+            # RUN/STOP は非同期に切り替わるので、元の状態になるまで待って確かめる
+            if _wait_running(driver, running0)["running"] != running0:
+                failures.append(f"run/stop: did not return to running={running0}")
+        except Exception as exc:
+            failures.append(f"run/stop: {exc!r}")
+        after = driver.get_afg_config(afg_channel)
+        drift = _diff(afg0, after)
+        _report(f"[restore:{tag}] afg{afg_channel} 復元後={after}")
+        assert not failures, f"復元に失敗: {failures}"
+        assert not drift, f"AFG ch{afg_channel} が復元されていません: {drift}"
+
+
+@requires_afg_output
+@requires_afg_loopback
+@pytest.mark.parametrize("afg_loopback", _loopback_pairs(), indirect=True)
+def test_afg_loopback_feedback(
+    control: ControlService,
+    driver: ScopeDriver,
+    generation: int,
+    afg_loopback: tuple[int, str],
+    timebase_before: dict,
+    trigger_before: dict,
+) -> None:
+    """AFG の出力を BNC で受け、設定した周波数・振幅・オフセット・デューティが
+    測定値として戻ることを確かめる(issue #13)。"""
+    from rigol_oscilloscope_mcp.service import measure
+
+    afg_channel, scope_channel = afg_loopback
+    # プローブ倍率は配線(BNC直結なら 1×、10:1 プローブなら 10×)に合わせて人が設定した
+    # 値のまま使う(書き換えると電圧が倍率分ずれる。実機で 10:1 プローブ経由だった)
+    control.configure_channel(
+        driver, generation, scope_channel, enabled=True, scale_v_per_div=0.2,
+        offset_v=0.0, coupling="DC",
+    )
+    control.configure_timebase(driver, scale_s_per_div=5e-4)
+    control.configure_trigger(
+        driver, type="edge", source=scope_channel, level_v=0.0, slope="rising", sweep_mode="auto"
+    )
+    for waveform, frequency, amplitude, offset, duty in FEEDBACK_CASES:
+        control.disable_afg(driver, afg_channel)
+        settings = {"waveform": waveform, "frequency_hz": frequency, "amplitude_vpp": amplitude,
+                    "offset_v": offset, "impedance": "highz"}
+        if duty is not None:
+            settings["duty_percent"] = duty
+        control.configure_afg(driver, afg_channel, **settings)
+        _enable_afg_confirmed(control, driver, generation, afg_channel)
+        control.configure_trigger(driver, level_v=offset)
+        control.run(driver)
+        time.sleep(LOOPBACK_SETTLE_S)
+        items = ["frequency", "vpp", "vavg"] + (["duty"] if duty is not None else [])
+        values: dict = {}
+        for _ in range(8):
+            # 前のケースの値が残っていることがあるので、周波数が新しい設定に
+            # 近づくまで読み直す
+            values = measure(driver, scope_channel, items)["values"]
+            got = values.get("frequency_hz")
+            if all(v is not None for v in values.values()) and abs(got - frequency) <= 0.01 * frequency:
+                break
+            time.sleep(0.5)
+        _report(f"[afg-feedback] AFG{afg_channel}→{scope_channel} {waveform} 設定={settings} 測定={values}")
+        assert values["frequency_hz"] == pytest.approx(frequency, rel=0.01)
+        assert values["vpp_v"] == pytest.approx(amplitude, rel=0.08)
+        # 矩形波の平均はデューティで決まる(オフセット + 振幅 × (duty − 0.5))
+        mean = offset + (amplitude * (duty / 100.0 - 0.5) if duty is not None else 0.0)
+        assert values["vavg_v"] == pytest.approx(mean, abs=0.05)
+        if duty is not None:
+            assert values["duty_ratio"] == pytest.approx(duty / 100.0, abs=0.02)
+    assert driver.session.drain_error_queue() == []
 
 
 # -- 11. 測定Resultビューのクリア(issue #16)------------------------------
