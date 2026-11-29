@@ -2445,13 +2445,17 @@ class ScopeDriver:
 
         applied: dict[str, object] = {}
         if mode_command is not None:
+            settle_s = float(self.profile.dialect.get("trigger_mode_settle_s") or 0.0)
+            # 実際に切り替わるときだけ待つ(同じ種別の指定は切り替えが起きない)
+            previous = self._trigger_type() if settle_s > 0 else None
             self.session.write_checked(mode_command)
             applied["type"] = type
             # 実機実測: 種別の切り替えは `*OPC?` の後も機器内で続き、直後(0.1秒
             # 以内)に書いた配下の値が前の種別のソースで上書きされることがある
             # (I2S → EDGE で EDGE のソースが I2S の WS ソースになった。60回中7回)。
             # 種別だけの切り替えでも、直後の読み取りや続く呼び出しのために待つ
-            self._settle(float(self.profile.dialect.get("trigger_mode_settle_s") or 0.0))
+            if previous != type:
+                self._settle(settle_s)
         for key, set_cmd, query, from_scpi in plan + common:
             applied[key] = from_scpi(self.session.set_and_verify(set_cmd, query))
         return applied

@@ -5599,6 +5599,8 @@ def test_trigger_type_change_waits_before_writing_the_subtree(
     (0.1秒以内)に書いた配下の値が前の種別のソースで上書きされることがある
     (I2S → EDGE で EDGE のソースが I2S の最後のソースになった)。切り替えてから
     待ってから配下を書く。"""
+    driver.configure_trigger(type="pulse")  # 実際に種別が切り替わる状況にする
+    scope.command_log.clear()
     waits: list[tuple[float, int]] = []
     monkeypatch.setattr(
         ScopeDriver, "_settle", lambda self, s: waits.append((s, len(scope.command_log)))
@@ -5619,16 +5621,20 @@ def test_trigger_without_a_type_change_does_not_wait(
     monkeypatch.setattr(ScopeDriver, "_settle", lambda self, s: waits.append(s))
 
     driver.configure_trigger(source="CH2")
+    # 既に同じ種別なら切り替えは起きないので待たない(Copilotレビュー)
+    driver.configure_trigger(type="edge", source="CH3")
 
     assert waits == []
 
 
 def test_trigger_type_only_change_also_waits(driver: ScopeDriver, monkeypatch) -> None:
-    """種別だけの切り替えでも待つ(直後の読み取りや続く呼び出しが切り替え途中に
-    当たらないように。セルフレビュー)。"""
+    """種別だけの切り替えでも待つ。続く呼び出し(ソースの指定)が切り替え途中に
+    当たらないように(セルフレビュー / Copilotレビュー)。"""
+    driver.configure_trigger(type="pulse")
     waits: list[float] = []
     monkeypatch.setattr(ScopeDriver, "_settle", lambda self, s: waits.append(s))
 
     driver.configure_trigger(type="edge")
+    driver.configure_trigger(source="CH2")
 
     assert len(waits) == 1
