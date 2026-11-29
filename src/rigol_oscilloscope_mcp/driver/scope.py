@@ -520,6 +520,9 @@ _TRIGGER_SUBTREES: dict[str, tuple[str, tuple[tuple[str, str, object], ...]]] = 
 _TRIGGER_COMMON_ITEMS: tuple[tuple[str, str, object], ...] = (
     ("sweep_mode", ":SWEep", "sweep"),
     ("holdoff_s", ":HOLDoff", "number"),
+    ("coupling", ":COUPling", ("enum", "trigger_couplings", "the trigger coupling")),
+    # アナログchがソースのときだけ有効(ガイド3.27.6)。それ以外は機器が拒否する
+    ("noise_reject", ":NREJect", "bool"),
 )
 #: TriggerState の最上位へ昇格させる項目キー
 _TRIGGER_TOP_LEVEL_KEYS = ("source", "level_v", "slope")
@@ -1648,6 +1651,15 @@ class ScopeDriver:
             for key, path, kind in items:
                 _, from_scpi = self._converter(kind, 0)
                 settings[key] = from_scpi(query(f"{prefix}{path}?"))
+        coupling = None
+        if isinstance(self.profile.dialect.get("trigger_couplings"), dict):
+            _, from_coupling = self._afg_enum("trigger_couplings", "the trigger coupling")
+            coupling = from_coupling(query(":TRIGger:COUPling?"))
+        noise_reject = (
+            parse_bool(query(":TRIGger:NREJect?"))
+            if self.profile.supports("trigger_noise_reject")
+            else None
+        )
         return TriggerState(
             type=trigger_type,
             source=settings.get("source"),
@@ -1656,6 +1668,8 @@ class ScopeDriver:
             sweep_mode=from_scpi_sweep(query(":TRIGger:SWEep?")),
             status=self.get_trigger_status(),
             settings=settings,
+            coupling=coupling,
+            noise_reject=noise_reject,
         )
 
     def get_trigger_status(self) -> str:
@@ -2491,6 +2505,8 @@ class ScopeDriver:
         sweep_mode: str | None = None,
         holdoff_s: float | None = None,
         settings: dict | None = None,
+        coupling: str | None = None,
+        noise_reject: bool | None = None,
     ) -> dict:
         """トリガを設定する。None の項目は変更しない。
 
@@ -2539,6 +2555,8 @@ class ScopeDriver:
                 {"type": subtree_name, "unknown": unknown, "allowed": allowed},
             )
 
+        if noise_reject is not None:
+            self._require("trigger_noise_reject", "trigger noise rejection")
         # 検証を全て済ませてから送る(1つでも不正なら1コマンドも送らない)
         mode_command = (
             f":TRIGger:MODE {to_scpi_type(type, 'type')}" if type is not None else None
@@ -2564,7 +2582,12 @@ class ScopeDriver:
             ":TRIGger",
             0,
             _TRIGGER_COMMON_ITEMS,
-            {"sweep_mode": sweep_mode, "holdoff_s": holdoff_s},
+            {
+                "sweep_mode": sweep_mode,
+                "holdoff_s": holdoff_s,
+                "coupling": coupling,
+                "noise_reject": noise_reject,
+            },
         )
 
         applied: dict[str, object] = {}

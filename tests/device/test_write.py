@@ -481,6 +481,8 @@ def trigger_before(
                 type=before["type"],
                 sweep_mode=before["sweep_mode"],
                 settings=before["settings"],
+                coupling=before.get("coupling"),
+                noise_reject=before.get("noise_reject"),
             )
         except Exception as exc:
             failure = exc
@@ -3493,3 +3495,23 @@ def test_recorded_frames_hold_the_waveform_of_their_time(
     _report(f"[recording] AFG{afg_channel}→{scope_channel} frames 1/4/7/10 vpp={vpp}")
     assert vpp == sorted(vpp) and vpp[-1] > vpp[0] * 1.5, vpp
     assert driver.session.drain_error_queue() == []
+
+
+# --------------------------------------------------------------------------
+# トリガの結合とノイズ除去(issue #99)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("coupling", ["ac", "lf_reject", "hf_reject", "dc"])
+def test_trigger_coupling_and_noise_reject_round_trip(
+    control: ControlService, driver: ScopeDriver, trigger_before: dict, coupling: str
+) -> None:
+    result = control.configure_trigger(
+        driver, coupling=coupling, noise_reject=not trigger_before["noise_reject"]
+    )
+    _report(f"[trigger-coupling] applied={result['applied']}")
+
+    assert result["trigger"]["coupling"] == coupling
+    assert result["trigger"]["noise_reject"] is (not trigger_before["noise_reject"])
+    assert driver.session.drain_error_queue() == []
+

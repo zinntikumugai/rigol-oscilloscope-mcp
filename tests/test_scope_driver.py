@@ -5638,3 +5638,41 @@ def test_trigger_type_only_change_also_waits(driver: ScopeDriver, monkeypatch) -
     driver.configure_trigger(source="CH2")
 
     assert len(waits) == 1
+
+
+# --------------------------------------------------------------------------
+# トリガの結合とノイズ除去(issue #99)
+# --------------------------------------------------------------------------
+
+
+def test_configure_trigger_coupling_and_noise_reject(
+    driver: ScopeDriver, scope: FakeScope
+) -> None:
+    applied = driver.configure_trigger(coupling="lf_reject", noise_reject=True)
+
+    assert applied == {"coupling": "lf_reject", "noise_reject": True}
+    assert ":TRIGger:COUPling LFReject" in scope.command_log
+    assert ":TRIGger:NREJect ON" in scope.command_log
+    state = driver.get_trigger()
+    assert state.coupling == "lf_reject"
+    assert state.noise_reject is True
+
+
+def test_trigger_coupling_rejects_unknown_values(driver: ScopeDriver, scope: FakeScope) -> None:
+    scope.command_log.clear()
+
+    with pytest.raises(ScopeError) as excinfo:
+        driver.configure_trigger(coupling="band_pass")
+
+    assert excinfo.value.code == ErrorCode.INVALID_PARAMETER
+    assert [c for c in scope.command_log if "?" not in c] == []
+
+
+def test_trigger_coupling_is_not_read_on_an_undeclared_profile(
+    generic_driver: ScopeDriver, scope: FakeScope
+) -> None:
+    state = generic_driver.get_trigger()
+
+    assert state.coupling is None
+    assert state.noise_reject is None
+    assert not [c for c in scope.command_log if "COUP" in c.upper() or "NREJ" in c.upper()]

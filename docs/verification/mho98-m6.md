@@ -490,3 +490,8 @@ BUS2 を IIS モードにして **`:BUS2:THReshold? I2SClk`**(ガイド3.4.9 に
 - セルフレビュー後の確認: `:RECord:WRECord:FRAMes:MAX` は No error でフレーム数 31744(= `FMAX?`)。録画開始の直後から `OPERate?` は `RUN`(一瞬 STOP に見えることは無い)。**有効なときに `ENABle ON` を書いても録ったフレームが消えた**(5枚 → 0枚)→ 値が変わらないときは書かない
 - V-1 の回帰テスト(`test_recorded_frames_hold_the_waveform_of_their_time`、AFG ループバックが要る): 録画10フレーム(0.2s 間隔)の間に AFG1 の振幅を 0.2Vpp ずつ上げ、フレーム 1 / 4 / 7 / 10 の Vpp が **0.649 / 1.024 / 1.434 / 1.809V** とフレームの順に並んだ → **1 passed**(AFG・録画・取り込みとも元へ戻した)
 
+## 24. トリガの結合とノイズ除去(issue #99、2026-11-30)
+
+- 読み取り: `:TRIGger:COUPling?` → `DC`、`:TRIGger:NREJect?` → `0`(No error)
+- write(`-k trigger_coupling`): `ac` / `lf_reject` / `hf_reject` / `dc` を書いて読み戻し(短形 `AC` / `LFR` / `HFR` / `DC`)、ノイズ除去の ON / OFF も往復 → **4 passed**。トリガの後片付け(`trigger_before`)も結合とノイズ除去を戻すようにした。`-k trigger` 全体で 30 passed、前後比較の戻し忘れ0件
+

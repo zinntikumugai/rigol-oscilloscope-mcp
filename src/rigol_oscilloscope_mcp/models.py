@@ -61,6 +61,10 @@ class TriggerState:
     status: str  # :TRIGger:STATus? の生値(例 "TD")
     #: 現在の種別のサブツリー項目一式(上の3つもここに入る)
     settings: dict
+    #: トリガの結合(`dc` / `ac` / `lf_reject` / `hf_reject`)。プロファイル未宣言なら None
+    coupling: str | None = None
+    #: ノイズ除去。プロファイル未宣言なら None
+    noise_reject: bool | None = None
 
 
 @dataclass(frozen=True)

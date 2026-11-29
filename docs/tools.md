@@ -185,7 +185,7 @@ API境界はSI基本単位(V, s, Hz, Ω, Sa/s)。「500 mV」「20 us」等の�
 
 トリガは**いつ取り込むか**を決める。AIから見た価値は「波形を眺めて異常を探す」代わりに**機器のハードウェアに探させる**点にあるため、種別の選択がそのまま調査能力になる。詳細な種別一覧と設定キーは**15章**。
 
-引数: `type`、`source`、`level_v`、`slope`、`sweep_mode`(`"auto"` / `"normal"` / `"single"`)、`holdoff_s`、`settings`(種別固有。15章)
+引数: `type`、`source`、`level_v`、`slope`、`sweep_mode`(`"auto"` / `"normal"` / `"single"`)、`holdoff_s`、`coupling`、`noise_reject`、`settings`(種別固有。15章)
 
 - **`type` を省略すると「今アクティブなトリガ」へ書く。** `:TRIGger:MODE?` を1本先読みして書き込み先を決める(M2のカーソルで確立した原則)。**MVPの「常に `:TRIGger:MODE EDGE` を送る」挙動からは変わっている**
 - `type` を指定した場合は `:TRIGger:MODE` を**先頭**に送ってから配下を書く
@@ -1094,7 +1094,7 @@ MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標
 
 典型的な使い方: `configure_trigger(type="i2c", settings={"when": "nack"})` で NACK の瞬間だけ捕まえ、`configure_decode(protocol="i2c", event_table=True)` + `get_decode_result` でその前後のトランザクションを読む。
 
-共通設定(種別に依らない): `sweep_mode`、`holdoff_s`(再アームまでの不感時間)。
+共通設定(種別に依らない): `sweep_mode`、`holdoff_s`(再アームまでの不感時間)、`coupling`(`dc` / `ac` / `lf_reject` / `hf_reject`。トリガ経路のフィルタ。ガイド3.27.2)、`noise_reject`(ノイズでトリガしにくくする。アナログchがソースのときだけ有効。3.27.6)。`get_trigger` も `coupling` / `noise_reject` を返す(プロファイル未宣言の機種では `null`。issue #99)。
 
 **オプション必須の種別(`flexray` / `i2s` / `m1553`。issue #74)** は、ライセンスが導入済みのときだけ使える(プロファイルの `trigger_option_types`)。値域や意味がガイドで決まらない項目(FlexRay の ID 比較、I2S の DMIN / DMAX、1553 の DMIN / DMAX / DRTA / DBIT / WINDow、各種 CODE)は扱わない。I2S の `data` は `user_bits` の幅に丸められる(実機実測: 4ビットのまま 1000 を書くと 15)ので、`user_bits` も一緒に指定する。
 
