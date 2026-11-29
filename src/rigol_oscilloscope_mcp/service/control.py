@@ -523,6 +523,8 @@ class ControlService:
         with self._audited("record", requested) as audit:
             if action == "stop":
                 driver.stop_recording()
+                # 待っている record(start) に「途中で止められた」と分かるようにする
+                self._acquisition_epoch += 1
                 state = driver.get_recording()
                 audit.after(state)
                 return {"result": "ok", "recording": state}
@@ -546,7 +548,12 @@ class ControlService:
             audit.after(state)
         result: dict = {"result": "ok", "recording": state}
         if wait_s is not None:
-            result["completed"] = not state["recording"] and not interrupted
+            # 録画が止まっただけでなく、設定したフレーム数を録り終えていること
+            result["completed"] = (
+                not state["recording"]
+                and state["recorded_frames"] >= state["frames"]
+                and not interrupted
+            )
             result["interrupted"] = interrupted
         return result
 

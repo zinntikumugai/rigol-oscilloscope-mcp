@@ -1244,7 +1244,8 @@ class ScopeDriver:
         frames: int | str | None = None,
         interval_s: float | None = None,
     ) -> dict:
-        """録画の設定。**有効に戻すと録ったフレームは消える**(実機実測)。
+        """録画の設定。**有効に切り替えると録ったフレームは消える**(実機実測。有効な
+        ときに有効を書いても消えるので、値が変わらないときは書かない)。
 
         `frames` は 1〜録画できる最大フレーム数(メモリ深さで決まる)か `"max"`。
         `interval_s` はフレーム間隔(10ns〜1s。ガイド3.19.9)。検証を全て済ませてから
@@ -1269,7 +1270,10 @@ class ScopeDriver:
         )
         applied: dict[str, object] = {}
         if enabled is not None:
-            applied["enabled"] = parse_bool(
+            current = parse_bool(self.session.query(":RECord:WRECord:ENABle?"))
+            # 実機実測: 有効なときに ON を書いても録ったフレームが消える。値が変わらない
+            # なら書かない(間隔だけ変えるつもりで録画を失わない)
+            applied["enabled"] = current if current == enabled else parse_bool(
                 self.session.set_and_verify(
                     f":RECord:WRECord:ENABle {'ON' if enabled else 'OFF'}", ":RECord:WRECord:ENABle?"
                 )

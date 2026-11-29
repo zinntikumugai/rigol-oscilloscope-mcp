@@ -181,3 +181,66 @@ def test_unsupported_profile_sends_nothing(scope: FakeScope, call: str) -> None:
 
     assert excinfo.value.code == ErrorCode.UNSUPPORTED_FEATURE
     assert scope.command_log == []
+
+
+def test_enabling_while_already_enabled_keeps_the_frames(
+    driver: ScopeDriver, control: ControlService, scope: FakeScope
+) -> None:
+    """**実機実測**: 有効なときに `ENABle ON` を書いても録ったフレームが消える。
+    値が変わらない書き込みは送らない(間隔だけ変えるつもりで録画を失わない)。"""
+    driver.configure_recording(enabled=True, frames=10, interval_s=0.2)
+    control.record(driver, "start", wait_s=5.0)
+    scope.command_log.clear()
+
+    driver.configure_recording(enabled=True, interval_s=0.1)
+
+    assert ":RECord:WRECord:ENABle ON" not in scope.command_log
+    assert driver.get_recording()["recorded_frames"] == 10
+
+
+def test_record_waits_while_the_device_is_still_recording(
+    driver: ScopeDriver, control: ControlService, scope: FakeScope
+) -> None:
+    scope.recording_polls = 3  # OPERate? が3回 RUN を返してから STOP
+    driver.configure_recording(enabled=True, frames=10, interval_s=0.1)
+    polls: list[float] = []
+    control._sleep = lambda s: polls.append(s)
+
+    result = control.record(driver, "start", wait_s=5.0)
+
+    assert result["completed"] is True
+    assert len(polls) == 2  # 開始直後の確認で1回、残り2回は待ちながら RUN を見た
+
+
+def test_record_times_out_while_recording(
+    driver: ScopeDriver, control: ControlService, scope: FakeScope, monkeypatch
+) -> None:
+    scope.recording_polls = 10_000
+    driver.configure_recording(enabled=True, frames=10, interval_s=0.1)
+    clock = iter(range(0, 10_000))
+    monkeypatch.setattr("rigol_oscilloscope_mcp.service.control.time.monotonic", lambda: next(clock))
+
+    result = control.record(driver, "start", wait_s=3.0)
+
+    assert result["completed"] is False
+    assert result["recording"]["recording"] is True
+
+
+def test_stopping_while_another_call_waits_is_not_reported_as_completed(
+    driver: ScopeDriver, control: ControlService, scope: FakeScope
+) -> None:
+    """待っている間に別の呼び出しが録画を止めたら、`completed` は false
+    (途中までのフレームを全部録れたと取り違えない)。"""
+    scope.recording_polls = 5
+    driver.configure_recording(enabled=True, frames=10, interval_s=0.1)
+
+    def interrupt(seconds: float) -> None:
+        control._sleep = lambda s: None
+        control.record(driver, "stop")
+
+    control._sleep = interrupt
+
+    result = control.record(driver, "start", wait_s=5.0)
+
+    assert result["completed"] is False
+    assert result["interrupted"] is True

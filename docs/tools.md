@@ -1274,13 +1274,13 @@ MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標
 
 | 引数 | 説明 |
 |---|---|
-| `enabled` | 録画機能の有効化(`:RECord:WRECord:ENABle`)。**有効に戻すと、それまでに録ったフレームは消える**(実機実測。返却に `warning`) |
+| `enabled` | 録画機能の有効化(`:RECord:WRECord:ENABle`)。**有効に切り替えると、それまでに録ったフレームは消える**(実機実測。返却に `warning`)。有効なときに有効を書いても消えるので、今の値と同じなら書かない |
 | `frames` | 録るフレーム数。1〜`max_frames`(メモリ深さで決まる。10k点で 31744)か `"max"` |
 | `interval_s` | フレーム間隔 10ns〜1s。実測の間隔は設定より数%長い(0.1s → 約0.106s) |
 
 ### `record` — SAFE_WRITE
 
-`action` が `"start"` で録画を始め、`"stop"` で止める。録画が無効なら送信前に `INVALID_PARAMETER`。`wait_s` を渡すと録り終えるまで待ち、`completed` / `interrupted` を返す(`force_trigger` と同じ)。**録り終えると取り込みは STOP になる**(`run` で再開)。
+`action` が `"start"` で録画を始め、`"stop"` で止める。録画が無効なら送信前に `INVALID_PARAMETER`。`wait_s` を渡すと録り終えるまで待ち、`completed`(録画が止まり、設定したフレーム数を録り終えた)/ `interrupted`(待っている間に別の呼び出しが録画を止めた等)を返す。**録り終えると取り込みは STOP になる**(`run` で再開)。
 
 ### `get_recording` — READ_ONLY
 

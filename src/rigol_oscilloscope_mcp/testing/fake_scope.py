@@ -1154,8 +1154,10 @@ class FakeScope:
         #: 波形の録画・再生(:RECord。issue #97)。値は実機の初期応答
         self.recording: dict = {
             "enabled": False, "frames": 1000, "interval": 1e-8, "prompt": True,
-            "recorded": 0, "current": 0,
+            "recorded": 0, "current": 0, "running": False, "remaining": 0,
         }
+        #: 録画を始めてから `OPERate?` が RUN を返す回数(0 なら即座に録り終える)
+        self.recording_polls = 0
         #: True のあいだ `:BUS<n>:DATA?` に応答せず -200 を積む(issue #92)
         self.bus_data_refused = False
         # ロジックアナライザ(:LA。issue #86)。ポッド・chの有効は「下地の状態」を
@@ -1703,14 +1705,29 @@ class FakeScope:
                 state.update(recorded=0, current=0)  # 有効に戻すと録ったフレームは消える
             state["enabled"] = value
 
+        def finish(recorded: int) -> None:
+            # 実機は録り終える(止める)と取り込みが STOP になる
+            state.update(recorded=recorded, current=recorded, running=False)
+            self.acquisition = "STOP"
+
         def operate(token: str) -> None:
             if token.upper().startswith("RUN"):
                 if not state["enabled"]:
                     self.error_queue.append(EXECUTE_ERROR)
                     return
-                # フェイクは即座に録り終える(実機は録り終えると取り込みが STOP になる)
-                state.update(recorded=state["frames"], current=state["frames"])
-                self.acquisition = "STOP"
+                if self.recording_polls <= 0:
+                    finish(state["frames"])
+                else:
+                    state.update(running=True, remaining=self.recording_polls, recorded=0)
+            elif state["running"]:
+                finish(max(1, state["frames"] // 2))  # 途中で止めると途中までが残る
+
+        def operate_query() -> bytes:
+            if state["running"]:
+                state["remaining"] -= 1
+                if state["remaining"] <= 0:
+                    finish(state["frames"])
+            return b"RUN" if state["running"] else b"STOP"
 
         def frames(token: str) -> None:
             value = self._int(token)
@@ -1744,7 +1761,7 @@ class FakeScope:
         return [
             (rf"{w}:{_mn('ENABle')}\?", lambda m: b"1" if state["enabled"] else b"0"),
             (rf"{w}:{_mn('ENABle')}\s+{_VALUE}", lambda m: enable(m.group(1))),
-            (rf"{w}:{_mn('OPERate')}\?", lambda m: b"STOP"),
+            (rf"{w}:{_mn('OPERate')}\?", lambda m: operate_query()),
             (rf"{w}:{_mn('OPERate')}\s+{_VALUE}", lambda m: operate(m.group(1))),
             (rf"{w}:{_mn('FRAMes')}:MAX", lambda m: state.update(frames=max_frames)),
             (rf"{w}:{_mn('FRAMes')}\?", lambda m: str(state["frames"]).encode()),
