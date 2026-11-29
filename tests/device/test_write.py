@@ -1366,6 +1366,9 @@ def afg_loopback(
             failures.append(f"{scope_channel}: {exc!r}")
         try:
             (control.run if running0 else control.stop)(driver)
+            # RUN/STOP は非同期に切り替わるので、元の状態になるまで待って確かめる
+            if _wait_running(driver, running0)["running"] != running0:
+                failures.append(f"run/stop: did not return to running={running0}")
         except Exception as exc:
             failures.append(f"run/stop: {exc!r}")
         after = driver.get_afg_config(afg_channel)
