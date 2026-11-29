@@ -507,6 +507,7 @@ class ControlService:
                 "No item to change was specified (specify a display setting or clear=true)",
                 {},
             )
+        driver.check_display(**requested)  # 不正な値は機器を読む前に拒否する
         with self._audited("configure_display", {**requested, "clear": clear}) as record:
             before = driver.get_display()
             record.before(before)

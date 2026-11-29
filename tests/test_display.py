@@ -105,3 +105,21 @@ def test_control_service_configure_display(driver: ScopeDriver, tmp_path) -> Non
     with pytest.raises(ScopeError) as excinfo:
         control.configure_display(driver)
     assert excinfo.value.code == ErrorCode.INVALID_PARAMETER
+
+
+def test_persistence_accepts_seconds_as_numbers(driver: ScopeDriver, scope: FakeScope) -> None:
+    assert driver.configure_display(persistence=0.5)["persistence"] == "0.5"
+    assert driver.configure_display(persistence=10)["persistence"] == "10"
+
+
+def test_invalid_values_are_rejected_before_reading_the_display(
+    driver: ScopeDriver, scope: FakeScope, tmp_path
+) -> None:
+    control = ControlService(ConfirmTokenStore(), AuditLogger(tmp_path / "audit.jsonl"))
+    scope.command_log.clear()
+
+    with pytest.raises(ScopeError):
+        control.configure_display(driver, grid="dotted")
+
+    assert scope.command_log == []
+

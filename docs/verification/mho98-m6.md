@@ -511,7 +511,7 @@ BUS2 を IIS モードにして **`:BUS2:THReshold? I2SClk`**(ガイド3.4.9 に
 
 ## 27. 表示の設定(issue #101、2026-11-29)
 
-- 読み取り8本(`:DISPlay:GRADing:TIME` / `:WBRightness` / `:GRID` / `:GBRightness` / `:CBRightness` / `:RULers` / `:COLor` / `:WHOLd`)はすべて No error。初期値: MIN / 100 / FULL / 50 / 80 / 1 / 0 / **1**(波形の一時停止が ON だったが、取り込み・測定は普段どおり動いていた)
-- 残光時間の読み戻しは `INF` / `MIN` / `10` / `0.5`(書いた値そのもの、または短形)
+- 読み取り9本(`:DISPlay:GRADing:TIME` / `:WBRightness` / `:GRID` / `:GBRightness` / `:CBRightness` / `:RULers` / `:MOVE` / `:COLor` / `:WHOLd`)はすべて No error。初期値: MIN / 100 / FULL / 50 / 80 / 1 / 0 / 0 / **1**(波形の一時停止が ON だったが、取り込み・測定は普段どおり動いていた)
+- 残光時間の読み戻しは9通りとも確認: `MIN` / `0.1` / `0.2` / `0.5` / `1` / `2` / `5` / `10` / `INF`(書いた値そのもの、∞ だけ短形)
 - write(`-k display_settings`): 9項目すべてを変えて読み戻し(+ 画面のクリア)、元の値へ戻して一致 → **1 passed**、前後比較の戻し忘れ0件
 

@@ -1300,10 +1300,21 @@ class ScopeDriver:
             result[key] = from_scpi(self.session.query(f":DISPlay{path}?"))
         return result
 
+    def _display_plan(self, values: dict) -> list:
+        self._require("display_settings", "the display settings")
+        persistence = values.get("persistence")
+        if isinstance(persistence, (int, float)) and not isinstance(persistence, bool):
+            # 秒を数値で渡されても表のキー("0.5" / "10")に合わせる
+            values = {**values, "persistence": f"{persistence:g}"}
+        return self._command_plan(":DISPlay", 0, _DISPLAY_ITEMS, values)
+
+    def check_display(self, **values: object) -> None:
+        """表示の設定値を検証する(送信しない)。"""
+        self._display_plan(values)
+
     def configure_display(self, **values: object) -> dict:
         """表示の設定。指定された項目だけを送る(検証を全て済ませてから)。"""
-        self._require("display_settings", "the display settings")
-        plan = self._command_plan(":DISPlay", 0, _DISPLAY_ITEMS, values)
+        plan = self._display_plan(values)
         return {
             key: from_scpi(self.session.set_and_verify(set_cmd, query))
             for key, set_cmd, query, from_scpi in plan

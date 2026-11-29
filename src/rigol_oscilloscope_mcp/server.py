@@ -1701,7 +1701,7 @@ def create_server(
 
     @_register
     def configure_display(
-        persistence: str | None = None,
+        persistence: str | float | None = None,
         wave_brightness: int | None = None,
         grid: str | None = None,
         grid_brightness: int | None = None,
