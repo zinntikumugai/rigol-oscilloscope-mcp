@@ -5590,3 +5590,35 @@ def test_get_decode_events_sends_the_opc_query_after_the_table_query() -> None:
 
     index = scope.command_log.index(":BUS1:DATA?")
     assert scope.command_log[index + 1] == "*OPC?"
+
+
+def test_trigger_type_change_waits_before_writing_the_subtree(
+    driver: ScopeDriver, scope: FakeScope, monkeypatch
+) -> None:
+    """**実機実測**: `:TRIGger:MODE` の切り替えは `*OPC?` の後も機器内で続き、直後
+    (0.1秒以内)に書いた配下の値が前の種別のソースで上書きされることがある
+    (I2S → EDGE で EDGE のソースが I2S の最後のソースになった)。切り替えてから
+    待ってから配下を書く。"""
+    waits: list[tuple[float, int]] = []
+    monkeypatch.setattr(
+        ScopeDriver, "_settle", lambda self, s: waits.append((s, len(scope.command_log)))
+    )
+
+    driver.configure_trigger(type="edge", source="CH2", slope="falling")
+
+    assert len(waits) == 1 and waits[0][0] >= 0.2
+    mode_index = scope.command_log.index(":TRIGger:MODE EDGE")
+    assert waits[0][1] == mode_index + 2  # MODE と その確認(:SYSTem:ERRor?)の直後
+    assert any(c.startswith(":TRIGger:EDGE:SOURce") for c in scope.command_log[waits[0][1]:])
+
+
+def test_trigger_without_a_type_change_does_not_wait(
+    driver: ScopeDriver, monkeypatch
+) -> None:
+    waits: list[float] = []
+    monkeypatch.setattr(ScopeDriver, "_settle", lambda self, s: waits.append(s))
+
+    driver.configure_trigger(source="CH2")
+    driver.configure_trigger(type="edge")
+
+    assert waits == []

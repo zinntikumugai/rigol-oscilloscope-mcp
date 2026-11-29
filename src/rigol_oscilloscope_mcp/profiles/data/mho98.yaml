@@ -122,6 +122,10 @@ dialect:
   # **罠**: MODEのトークンとサブツリー名が一致しない種別が2つある。
   #   window     → MODEは WINDow(単数)/ サブツリーは :TRIGger:WINDows(複数)
   #   setup_hold → MODEは SETup     / サブツリーは :TRIGger:SHOLd
+  # :TRIGger:MODE を切り替えてから配下を書くまでの待ち(秒)。実機実測: 0.1秒待てば
+  # 80回中0回、待たないと I2S → EDGE で60回中7回、EDGE のソースが I2S のソースに
+  # 上書きされた(`*OPC?` で待っても60回中3回)。余裕を見て 0.2秒
+  trigger_mode_settle_s: 0.2
   trigger_types:
     edge: EDGE
     pulse: PULSe
