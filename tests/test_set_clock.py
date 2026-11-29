@@ -42,7 +42,7 @@ def driver(scope: FakeScope) -> ScopeDriver:
 def control(tmp_path) -> ControlService:
     service = ControlService(ConfirmTokenStore(), AuditLogger(tmp_path / "audit.jsonl"))
     service._now = lambda: HOST_NOW
-    service._sleep = lambda s: None  # 秒の境目までの待ちを詰める
+    service._clock_sleep = lambda s: None  # 秒の境目までの待ちを詰める
     return service
 
 
@@ -148,7 +148,7 @@ def test_default_works_when_the_host_is_not_on_utc(driver: ScopeDriver, scope: F
     service = ControlService(ConfirmTokenStore(), AuditLogger(None))
     pacific = timezone(timedelta(hours=-8))
     service._now = lambda: HOST_NOW.astimezone(pacific)
-    service._sleep = lambda s: None
+    service._clock_sleep = lambda s: None
 
     result = confirmed(service, driver)
 
@@ -181,3 +181,16 @@ def test_result_reports_requested_and_applied(driver: ScopeDriver, control: Cont
 
     assert result["requested"] == "2027-03-04T05:06:07"
     assert result["applied"] == "2027-03-04T05:06:07"
+
+
+def test_alignment_wait_does_not_release_the_lock(
+    driver: ScopeDriver, control: ControlService
+) -> None:
+    """秒の境目までの待ちはロックを手放す `_sleep` を使わない(別の時刻設定に割り込まれない)。"""
+    released: list[float] = []
+    control._sleep = lambda s: released.append(s)
+
+    confirmed(control, driver)
+
+    assert released == []
+

@@ -175,6 +175,8 @@ class ControlService:
         self._sleep = sleep
         # ホストの現在時刻(タイムゾーンつき)。テストで差し替える
         self._now: Callable[[], datetime] = lambda: datetime.now().astimezone()
+        # 時刻を秒の境目に合わせる待ち。**ロックを手放さない**(テストで差し替える)
+        self._clock_sleep: Callable[[float], None] = time.sleep
         # 取り込み操作(run / stop / single / force_trigger / autoset)の通し番号。
         # 待機中にロックを手放している間に別の操作が入ったかを見分ける
         self._acquisition_epoch = 0
@@ -1513,7 +1515,9 @@ class ControlService:
                 # 持てないので、ホストの時計が次の秒に変わる瞬間まで待ってその秒を書く
                 # (実機実測: 秒未満を切り捨てて書くと1〜2秒遅れ、境目で書くと −0.1秒)
                 host = self._now()
-                self._sleep(1.0 - host.microsecond / 1e6)
+                # ロックを持ったまま待つ(最大1秒)。_sleep(サーバーではロックを手放す)
+                # だと、待つ間に別の時刻設定が割り込み、古い target で上書きしてしまう
+                self._clock_sleep(1.0 - host.microsecond / 1e6)
                 aligned = host.replace(microsecond=0) + timedelta(seconds=1)
                 target = (aligned.astimezone(timezone.utc) + offset).replace(tzinfo=None)
             target = target.replace(microsecond=0)
