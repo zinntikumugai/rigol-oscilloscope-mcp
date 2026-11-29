@@ -44,6 +44,8 @@ capabilities:
   # 波形の録画・再生(:RECord。ガイド3.19。issue #97)。実機で確認: 録画したフレームを
   # 選ぶと :WAVeform:DATA? がそのフレームを返す(V-1)
   recording: true
+  # 表示の設定(:DISPlay。ガイド3.9。issue #101)
+  display_settings: true
   # トリガのノイズ除去(:TRIGger:NREJect。ガイド3.27.6。issue #99)
   trigger_noise_reject: true
   # 設定の一括保存・復元(:SYSTem:SETup。ガイド3.24.20。issue #72)。実機実測: 応答は
@@ -134,6 +136,18 @@ dialect:
   # 80回中0回、待たないと I2S → EDGE で60回中7回、EDGE のソースが I2S のソースに
   # 上書きされた(`*OPC?` で待っても60回中3回)。余裕を見て 0.2秒
   trigger_mode_settle_s: 0.2
+  # 表示(issue #101)。残光時間は秒の値そのものがトークン(3.9.3)
+  display_persistence:
+    min: MIN
+    "0.1": "0.1"
+    "0.2": "0.2"
+    "0.5": "0.5"
+    "1": "1"
+    "2": "2"
+    "5": "5"
+    "10": "10"
+    infinite: INFinite
+  display_grids: {full: FULL, half: HALF, none: NONE}
   # トリガの結合(:TRIGger:COUPling。ガイド3.27.2。issue #99)。読み戻しは短形(LFR 等)
   trigger_couplings: {dc: DC, ac: AC, lf_reject: LFReject, hf_reject: HFReject}
   # :RECord:WREPlay:FCURrent を書いてから、そのフレームの時刻(:FCURrent:TIME?)が

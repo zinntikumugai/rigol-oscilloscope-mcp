@@ -1700,6 +1700,48 @@ def create_server(
         )
 
     @_register
+    def configure_display(
+        persistence: str | None = None,
+        wave_brightness: int | None = None,
+        grid: str | None = None,
+        grid_brightness: int | None = None,
+        cursor_brightness: int | None = None,
+        rulers: bool | None = None,
+        ruler_tracking: bool | None = None,
+        color_grade: bool | None = None,
+        freeze: bool | None = None,
+        clear: bool = False,
+    ) -> dict:
+        """Change how waveforms are drawn on the screen. Omitted items are left
+        unchanged. persistence keeps old traces on screen: "min", "0.1", "0.2",
+        "0.5", "1", "2", "5", "10" (seconds) or "infinite" (glitches stay visible
+        for a later capture_screenshot; pass clear=true to start over).
+        wave_brightness is 1-100, grid "full" / "half" / "none", grid_brightness
+        and cursor_brightness 0-100. color_grade colours traces by how often they
+        occur; freeze holds the displayed waveform; rulers and ruler_tracking show
+        the scale rulers and make them follow the waveform. clear=true erases the
+        traces after the settings. Read the current values with get_display.
+        """
+        settings = {
+            "persistence": persistence,
+            "wave_brightness": wave_brightness,
+            "grid": grid,
+            "grid_brightness": grid_brightness,
+            "cursor_brightness": cursor_brightness,
+            "rulers": rulers,
+            "ruler_tracking": ruler_tracking,
+            "color_grade": color_grade,
+            "freeze": freeze,
+        }
+        return control.configure_display(manager.require_scope(), clear=clear, **settings)
+
+    @_register
+    def get_display() -> dict:
+        """Read the display settings (persistence, brightness, grid, rulers,
+        colour grade, freeze)."""
+        return manager.require_scope().get_display()
+
+    @_register
     def configure_recording(
         enabled: bool | None = None,
         frames: int | str | None = None,
