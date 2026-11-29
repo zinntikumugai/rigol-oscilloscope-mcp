@@ -2258,7 +2258,7 @@ def test_configure_trigger_every_type_round_trips(
     trigger_before: dict,
     trigger_type: str,
 ) -> None:
-    """**全16種**の往復。取り込みを止めることも出力に触れることもない。
+    """**全17種**の往復。取り込みを止めることも出力に触れることもない。
 
     復元は fixture が元の種別・設定へ戻す。**種別を切り替えるとトリガレベルが
     サブツリー間で伝播する**ため、復元は種別を先に戻してから設定を書く
