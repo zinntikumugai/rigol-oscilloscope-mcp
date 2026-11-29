@@ -1356,16 +1356,28 @@ def afg_loopback(
         yield afg_channel, scope_channel
     finally:
         failures: list[str] = []
+        settings_restored = False
         try:
             control.disable_afg(driver, afg_channel)
             driver.configure_afg(afg_channel, **_afg_restorable(afg0))
+            current = driver.get_afg_config(afg_channel)
+            settings_restored = all(
+                _same(current[key], value) for key, value in _afg_restorable(afg0).items()
+            )
+            if not settings_restored:
+                failures.append(f"AFG ch{afg_channel}: settings did not return to {afg0}")
         except Exception as exc:  # 復元は最後まで試みる
             failures.append(f"AFG ch{afg_channel}: {exc!r}")
         if afg0["output"]:
-            try:  # 設定の復元が失敗しても出力の ON は戻す
-                _enable_afg_confirmed(control, driver, generation, afg_channel)
-            except Exception as exc:
-                failures.append(f"AFG ch{afg_channel} output: {exc!r}")
+            if settings_restored:
+                try:
+                    _enable_afg_confirmed(control, driver, generation, afg_channel)
+                except Exception as exc:
+                    failures.append(f"AFG ch{afg_channel} output: {exc!r}")
+            else:
+                # 元の設定に戻せなかったら出力は OFF のままにする(テスト用の波形を
+                # つながっている回路へ出さない。安全側)
+                failures.append(f"AFG ch{afg_channel}: output left OFF because settings were not restored")
         try:
             _restore_channel(control, driver, generation, ch0, tag, channel=scope_channel)
         except Exception as exc:  # AFG の結果も必ず報告する
