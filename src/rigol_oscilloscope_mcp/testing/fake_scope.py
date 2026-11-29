@@ -247,6 +247,7 @@ _TRIGGER_MODES = (
     "DELay",
     "SETup",
     "NEDGe",
+    "VIDeo",
     "RS232",
     "IIC",
     "SPI",
@@ -343,6 +344,18 @@ _TRIGGER_SUBTREE_PROPS: dict[str, tuple[tuple[str, str, object, object], ...]] =
         ("level", "LEVel", "nr3", 0.0),
         ("slope", "SLOPe", ("POSitive", "NEGative", "RFALl"), "POS"),
         ("time", "TIME", "nr3", 1.0e-6),
+    ),
+    "VIDeo": (
+        ("source", "SOURce", tuple(f"CHANnel{n}" for n in range(1, 5)), "CHAN1"),
+        ("polarity", "POLarity", _POLARITIES, "POS"),
+        ("mode", "MODE", ("ODDField", "EVENfield", "LINE", "ALINes"), "ALIN"),
+        ("line", "LINE", ("int", 1, 1125), 1),
+        ("standard", "STANdard", (
+            "PALSecam", "NTSC", "480P", "576P", "720P60", "720P50", "720P30", "720P25",
+            "720P24", "1080P60", "1080P50", "1080P30", "1080P25", "1080P24", "1080I60",
+            "1080I50",
+        ), "NTSC"),
+        ("level", "LEVel", "nr3", 0.0),
     ),
     "RUNT": (
         ("source", "SOURce", _TRIGGER_SOURCES, "CHAN1"),

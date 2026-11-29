@@ -752,6 +752,7 @@ def create_server(
         - setup_hold: setup or hold time violations between data and clock
         - pattern: a logic combination across channels
         - nth_edge: the Nth edge after an idle period
+        - video: the sync of a video signal (a line or field of PAL/NTSC/HD)
 
         **Omit type to write into the trigger that is active right now** (the
         current type is read back first). Passing settings that belong to a
@@ -793,6 +794,10 @@ def create_server(
           ["high", "low", "ignore", "ignore"]. Only one edge (rising or falling)
           may appear in the list
         - nth_edge: source, level_v, slope, idle_time_s, edge_number
+        - video: source (CH1-CH4), polarity, mode (odd_field/even_field/line/
+          all_lines), standard (pal_secam/ntsc/480p/576p/720p60-720p24/
+          1080p60-1080p24/1080i60/1080i50), line (up to the standard's line
+          count), level_v
         - uart: source, level_v, polarity, when (start/error/check_error/data),
           baud_bps, user_baud_bps, data_bits (5-8), stop_bits (1/1.5/2), parity
           (even/odd/none), data

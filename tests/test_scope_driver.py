@@ -5664,6 +5664,49 @@ def test_trigger_coupling_rejects_unknown_values(driver: ScopeDriver, scope: Fak
     with pytest.raises(ScopeError) as excinfo:
         driver.configure_trigger(coupling="band_pass")
 
+
+# ビデオトリガ(issue #100)
+# --------------------------------------------------------------------------
+
+
+def test_configure_trigger_video(driver: ScopeDriver, scope: FakeScope) -> None:
+    applied = driver.configure_trigger(
+        type="video",
+        settings={
+            "source": "CH2",
+            "polarity": "negative",
+            "mode": "line",
+            "standard": "pal_secam",
+            "line": 300,
+            "level_v": 0.16,
+        },
+    )
+
+    assert applied["type"] == "video"
+    assert applied["standard"] == "pal_secam"
+    assert applied["line"] == 300
+    assert ":TRIGger:MODE VIDeo" in scope.command_log
+    assert ":TRIGger:VIDeo:STANdard PALSecam" in scope.command_log
+    sent = [c for c in scope.command_log if "?" not in c]
+    # 行番号の範囲は規格で決まるので、規格を先に送る
+    assert sent.index(":TRIGger:VIDeo:STANdard PALSecam") < sent.index(":TRIGger:VIDeo:LINE 300")
+    state = driver.get_trigger()
+    assert state.type == "video"
+    assert state.settings["mode"] == "line"
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [{"source": "D0"}, {"standard": "8k"}, {"line": 0}, {"mode": "frame"}],
+)
+def test_video_trigger_rejects_invalid_settings(
+    driver: ScopeDriver, scope: FakeScope, settings: dict
+) -> None:
+    scope.command_log.clear()
+
+    with pytest.raises(ScopeError) as excinfo:
+        driver.configure_trigger(type="video", settings=settings)
+
     assert excinfo.value.code == ErrorCode.INVALID_PARAMETER
     assert [c for c in scope.command_log if "?" not in c] == []
 
@@ -5691,3 +5734,22 @@ def test_empty_trigger_coupling_declaration_is_treated_as_undeclared() -> None:
 
     assert driver.get_trigger().coupling is None
 
+
+@pytest.mark.parametrize(
+    ("settings", "current_standard"),
+    [({"standard": "ntsc", "line": 600}, None), ({"line": 700}, "PALSecam")],
+)
+def test_video_line_is_checked_against_the_standard(
+    driver: ScopeDriver, scope: FakeScope, settings: dict, current_standard
+) -> None:
+    """**実機実測**: 規格の範囲を超える行番号は、エラーにならず上限へ丸められる
+    (NTSC で 600 → 525)。送信前に規格の範囲で拒否する(規格の指定が無ければ現在の規格)。"""
+    if current_standard:
+        driver.configure_trigger(type="video", settings={"standard": "pal_secam"})
+    scope.command_log.clear()
+
+    with pytest.raises(ScopeError) as excinfo:
+        driver.configure_trigger(type="video", settings=settings)
+
+    assert excinfo.value.code == ErrorCode.INVALID_PARAMETER
+    assert [c for c in scope.command_log if "?" not in c] == []

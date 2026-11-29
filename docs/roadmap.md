@@ -62,7 +62,7 @@
 
 **標準搭載の16種を実装済み**(非シリアル11種 + シリアルバス5種)。`configure_trigger` の `type` + `settings` で、新Toolは増やしていない(詳細は [tools.md](tools.md) 15章)。**16種すべてを実機で往復検証済み**(2026-08-29。[verification/mho98-m4-m5.md](verification/mho98-m4-m5.md))。実測で**実装バグ3件**(pattern / duration の ch別リスト、LIN の DATA が2進マスク)が判明し反映済み。
 
-オプション必須の3種(FlexRay / I2S / MIL-STD-1553)は issue #74 で追加した(2章)。Video は対象外(3章)。
+オプション必須の3種(FlexRay / I2S / MIL-STD-1553)は issue #74 で追加した(2章)。Video は issue #100 で追加した。
 
 当初は EDGE トリガのみだった。以下はいずれも「人間なら波形を眺めて探す作業」を機器のハードウェアに肩代わりさせるもので、**AIの調査効率に最も効く**。
 
@@ -186,7 +186,7 @@
 | **`:BODeplot`** | ゲイン/位相カーブを数値で読むクエリが見当たらない(`GAINcurve:ENABle` / `PHASEcurve:ENABle` は画面表示のon/offフラグ)。オプション必須でもある([V-7](#16-着手前に潰す実機検証項目)) |
 | **`:NAVigate`** | 移動系コマンド(NEXT/BACK/STARt/END/PLAY)が**全て Return Format N/A**。移動先の時刻もイベント番号も返らないためAIには使えない。イベント間移動は `:SEARch:EVENt`(移動 + 現在位置のクエリが1コマンドで完結)で代替できる |
 | ~~`:RECord`~~ | **完了**(issue #97。`configure_recording` / `record` / `get_recording` / `select_recorded_frame`)。V-1 は YES: フレームを選ぶと `:WAVeform:DATA?` がそのフレームを返す |
-| ビデオトリガ(`:TRIGger:VIDeo`)/ MIL-STD-1553トリガ(`:TRIGger:M1553`) | 前者は映像信号に用途が限定的、後者は航空機バス向けでライセンス必須。**対象ユーザが極端に狭い** |
+| ~~ビデオトリガ(`:TRIGger:VIDeo`)/ MIL-STD-1553トリガ(`:TRIGger:M1553`)~~ | **完了**(ビデオは issue #100、1553 は issue #74) |
 | 時刻の**設定**(`:SYSTem:DATE` / `:TIME` の書き込み) | ずれの検出(取得)は M8 で「高」。**AIが機器のグローバル状態を勝手に書き換えるのは越権**なので、人間が明示的に求めたときだけ実装すればよい |
 | トリガ結合・ノイズ除去 | `:TRIGger:COUPling` / `:NREJect`。誤トリガ抑制のみで**取れる証拠は増えない** |
 | `:DISPlay` の装飾系 / `:QUICk` / `:LAN` / `:SAVE` / `:CLEar` | 画面装飾・本体UIのボタン割当・ネットワーク設定・**機器ストレージへのファイル保存**。証拠はホスト側に置く方が扱いやすく、保存先規約(実行ディレクトリ基準の許可ルート)の外でもある |
