@@ -521,7 +521,8 @@ _TRIGGER_COMMON_ITEMS: tuple[tuple[str, str, object], ...] = (
     ("sweep_mode", ":SWEep", "sweep"),
     ("holdoff_s", ":HOLDoff", "number"),
     ("coupling", ":COUPling", ("enum", "trigger_couplings", "the trigger coupling")),
-    # アナログchがソースのときだけ有効(ガイド3.27.6)。それ以外は機器が拒否する
+    # ガイド3.27.6 は「アナログchがソースのときだけ有効」。実機実測: ソースが D0 でも
+    # 読み書きとも No error で受け付ける(効くかどうかはガイドどおりアナログのときだけ)
     ("noise_reject", ":NREJect", "bool"),
 )
 #: TriggerState の最上位へ昇格させる項目キー
@@ -1652,7 +1653,7 @@ class ScopeDriver:
                 _, from_scpi = self._converter(kind, 0)
                 settings[key] = from_scpi(query(f"{prefix}{path}?"))
         coupling = None
-        if isinstance(self.profile.dialect.get("trigger_couplings"), dict):
+        if self.profile.dialect.get("trigger_couplings"):  # 空の宣言は未宣言と同じ
             _, from_coupling = self._afg_enum("trigger_couplings", "the trigger coupling")
             coupling = from_coupling(query(":TRIGger:COUPling?"))
         noise_reject = (

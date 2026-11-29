@@ -761,8 +761,9 @@ def create_server(
         sweep_mode is auto / normal / single; holdoff_s is the rearm dead time.
         coupling filters the trigger path: dc (default), ac (blocks DC),
         lf_reject (blocks DC and low frequencies), hf_reject (blocks high
-        frequencies); noise_reject=true makes noise less likely to trigger (only
-        with an analog channel as the source). Both apply to every type.
+        frequencies); noise_reject=true makes noise less likely to trigger (it
+        only has an effect with an analog channel as the source; the scope
+        accepts it either way). Both apply to every type.
         level_v and slope apply to the types that have a single source and level.
 
         settings keys per type (all optional):

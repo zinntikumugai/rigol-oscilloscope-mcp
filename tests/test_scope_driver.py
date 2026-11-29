@@ -5676,3 +5676,18 @@ def test_trigger_coupling_is_not_read_on_an_undeclared_profile(
     assert state.coupling is None
     assert state.noise_reject is None
     assert not [c for c in scope.command_log if "COUP" in c.upper() or "NREJ" in c.upper()]
+
+
+def test_empty_trigger_coupling_declaration_is_treated_as_undeclared() -> None:
+    """`trigger_couplings: {}` でも get_trigger は落ちない(セルフレビュー)。"""
+    from dataclasses import replace
+
+    scope = FakeScope()
+    transport = FakeTransport(scope)
+    transport.open()
+    profile = load_profile("mho98")
+    profile = replace(profile, dialect={**profile.dialect, "trigger_couplings": {}})
+    driver = ScopeDriver(ScpiSession(transport), profile)
+
+    assert driver.get_trigger().coupling is None
+

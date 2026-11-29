@@ -3514,4 +3514,3 @@ def test_trigger_coupling_and_noise_reject_round_trip(
     assert result["trigger"]["coupling"] == coupling
     assert result["trigger"]["noise_reject"] is (not trigger_before["noise_reject"])
     assert driver.session.drain_error_queue() == []
-
