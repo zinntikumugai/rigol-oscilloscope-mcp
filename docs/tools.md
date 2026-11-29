@@ -594,6 +594,7 @@ Phase 3は**同梱スキルで実現した**(サーバー側Toolなし)。測定
 | `get_measurement_histogram` | READ_ONLY | 中(#71) |
 | `get_mask_result` | READ_ONLY | M7 |
 | `save_setup` | READ_ONLY | 中(#72) |
+| `set_device_clock` | RESTRICTED_WRITE | 低(#10) |
 | `restore_setup` | RESTRICTED_WRITE | 中(#72) |
 | `autoset` | RESTRICTED_WRITE | 2 |
 | `recommend_setup`(未実装・スキルで代替) | READ_ONLY | 3 |
@@ -619,7 +620,7 @@ Phase 3は**同梱スキルで実現した**(サーバー側Toolなし)。測定
 | `configure_acquisition` | SAFE_WRITE | M6 |
 | `raw_scpi` | DANGEROUS_WRITE | 開発用 |
 
-登録Tool数は56(Phase 1: 12 + Phase 2: 7 + Phase 4: 9 + Phase M1: 2 + Phase M2: 6 + Phase M3: 2 + Phase M4: 2 + Phase M6: 2 + Phase M7: 4 + 中優先(#70-#72): 4 + ロジックアナライザ(#86): 2 + 録画・再生(#97): 4。`recommend_setup` / `raw_scpi` は未登録)。Phase M1(MATH演算)の詳細は**11章**、Phase M2(カーソル・計測器・ヒストグラム)は**12章**、Phase M3(リファレンス波形)は**13章**、Phase M4(測定の前提設定と統計)は**14章**、Phase M5(トリガ種別)は**15章**、Phase M6(取得モード)は**16章**(`force_trigger` は4章)、Phase M7(イベント検索)は**17章**、Pass/Fail試験は**18章**にある(いずれも既存章番号の参照を壊さないため末尾に追加している)。
+登録Tool数は57(Phase 1: 12 + Phase 2: 7 + Phase 4: 9 + Phase M1: 2 + Phase M2: 6 + Phase M3: 2 + Phase M4: 2 + Phase M6: 2 + Phase M7: 4 + 中優先(#70-#72): 4 + ロジックアナライザ(#86): 2 + 録画・再生(#97): 4 + 時刻の設定(#10): 1。`recommend_setup` / `raw_scpi` は未登録)。Phase M1(MATH演算)の詳細は**11章**、Phase M2(カーソル・計測器・ヒストグラム)は**12章**、Phase M3(リファレンス波形)は**13章**、Phase M4(測定の前提設定と統計)は**14章**、Phase M5(トリガ種別)は**15章**、Phase M6(取得モード)は**16章**(`force_trigger` は4章)、Phase M7(イベント検索)は**17章**、Pass/Fail試験は**18章**にある(いずれも既存章番号の参照を壊さないため末尾に追加している)。
 
 将来(Phase 4の残り): `:PERiod` / `:VOLTage:HIGH`/`:LOW`(恒久スキップ。`frequency_hz`/`amplitude_vpp`+`offset_v`で表現可能なため)、DHOファミリの `:SOURce`(番号なし・DGモジュール)対応。Logic Analyzer の設定は20章(issue #86)。
 
@@ -1292,4 +1293,25 @@ MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標
 `frame`(1〜`recorded_frames`)を選ぶ。返却は `frame` / `time_s` / `recorded_frames`。以後の `capture_waveform` / `analyze_waveform` はそのフレームを読む。**フレームの時刻は選んでから約0.3秒たたないと更新されない**(実機実測。それより早く読むと前のフレームの時刻)ので、方言 `record_frame_settle_s`(mho98: 0.35秒)待ってから読む。波形そのものは直後でも正しい。
 
 - capability `recording`(mho98 のみ)。実機所見は [verification/mho98-m6.md](verification/mho98-m6.md) §23
+
+---
+
+## 22. 機器の時刻の設定(issue #10)
+
+### `set_device_clock` — RESTRICTED_WRITE
+
+機器の日付と時刻(`:SYSTem:DATE` / `:TIME`。ガイド3.24.4-5)を書く。機器の時計は**タイムゾーンを持たない壁時計**なので、何時に合わせるかを次のどれかで決める:
+
+| 引数 | 動作 |
+|---|---|
+| (省略) | **機器の今のタイムゾーンを保ったまま**ホストの時計に合わせる。今のずれを15分単位に丸めて時差とみなす(±2分を超えて時差に見えなければ `INVALID_PARAMETER` で `utc_offset` か `time` の指定を求める) |
+| `utc_offset` | `+09:00` 形式(−12:00〜+14:00)。UTC の今にその時差を足した時刻にする |
+| `time` | `2026-01-31T12:00:00` 形式の壁時計(タイムゾーンなし、1900〜2100年)。その時刻にする |
+
+- 機器全体の設定を変えるので**承認(confirm トークン)が要る**。引数の検証と時差の推定は承認より前に済ませ、承認前は1コマンドも書かない。書く時刻は承認後に計算し、ホストの時計が次の秒に変わる瞬間まで待ってその秒を書く(機器は秒単位でしか持てない。秒未満を切り捨てると1〜2秒遅れる)
+- 返却: `requested`(書こうとした時刻)/ `applied`(読み戻した時刻)/ `utc_offset`(使った時差。`time` 指定なら `null`)。2秒以上ずれていれば `warning`
+- 書く順は**時刻 → 日付**(日付を先に書くと、書く間に機器の日付が変わったとき1日ずれる)。読み戻しが2秒以上ずれていれば1回だけ書き直す
+- 時差の推定: ずれを15分単位に丸めた分を機器とホストの**相対**の時差とみなし(7.5分未満なら時差なし = ただの時計のずれ)、ホストの時差を足して機器の時差にする。丸めの残りが2分を超える、または結果が −12:00〜+14:00 の外なら指定を求める
+- 時計の確認(ずれの検出)は `get_capabilities` / `capture_screenshot` の `clock`(issue #54)
+- capability `system_clock_write`(mho98 のみ)
 

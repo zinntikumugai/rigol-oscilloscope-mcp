@@ -1178,6 +1178,40 @@ class ScopeDriver:
             manufacturer=parts[0], model=parts[1], serial=parts[2], firmware=parts[3]
         )
 
+    def check_clock_writable(self) -> None:
+        """時刻の書き込み(`:SYSTem:DATE` / `:TIME`)を宣言している機種か。送信はしない。
+
+        読み戻しで確かめるため、時計の読み取り(`system_clock`)も要る。
+        """
+        self._require("system_clock_write", "setting the instrument clock")
+        self._require("system_clock", "setting the instrument clock")
+
+    def set_device_time(self, value: datetime) -> datetime:
+        """機器の時計を `value`(タイムゾーンなしの壁時計)にする(issue #10)。
+
+        ガイド3.24.4-5: 年 1900〜2100。**TIME → DATE の順**に書く(DATE を先に書くと、
+        書く間に機器の日付が変わったとき1日ずれる)。読み戻しが狙いから2秒以上ずれて
+        いたら1回だけ書き直し、読み戻した時刻を返す。
+        """
+        self.check_clock_writable()
+        if value.tzinfo is not None or not 1900 <= value.year <= 2100:
+            raise _invalid(
+                f"the time must be a wall-clock time in 1900-2100 without a timezone: {value!r}",
+                {"time": str(value)},
+            )
+        written: datetime | None = None
+        for _ in range(2):
+            self.session.write_checked(f":SYSTem:TIME {value.hour},{value.minute},{value.second}")
+            self.session.write_checked(f":SYSTem:DATE {value.year},{value.month},{value.day}")
+            written = self.get_device_time()
+            if written is not None and abs((written - value).total_seconds()) < 2.0:
+                break
+        if written is None:
+            raise ScopeError(
+                ErrorCode.SCPI_ERROR, "could not read the instrument clock back", {}
+            )
+        return written
+
     def get_device_time(self) -> datetime | None:
         """機器の時計(タイムゾーンを持たない)。未宣言の機種では1クエリも送らず None。
 

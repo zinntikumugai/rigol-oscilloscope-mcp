@@ -27,6 +27,9 @@ capabilities:
   # :SYSTem:DATE? / :TIME?(ガイド3.24.4-5。issue #54)。実機実測: DATE? はカンマ区切り、
   # TIME? はコロン区切り(V-3)。DHO800/900 にはコマンド自体が無い
   system_clock: true
+  # 時刻の書き込み(:SYSTem:DATE / :TIME。ガイド3.24.4-5。issue #10)。機器全体の状態を
+  # 変えるので set_device_clock は承認を要求する
+  system_clock_write: true
   # :SYSTem:RAMount?(3.24.8)と :AUToset:ENAble? / :LOCK?(3.2.6-7)。issue #55。
   # 実機で応答確認済み(4 / 1 / 0)。:SYSTem:MODules? は実態と合わない(LAプローブ
   # 未接続でも LA=1、AFG内蔵なのに DG=0)ため使わない

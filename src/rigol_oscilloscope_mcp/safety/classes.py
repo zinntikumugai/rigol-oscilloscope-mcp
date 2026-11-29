@@ -67,6 +67,7 @@ TOOL_CLASSES: dict[str, OperationClass] = {
 
     "save_setup": OperationClass.READ_ONLY,
     "restore_setup": OperationClass.RESTRICTED_WRITE,
+    "set_device_clock": OperationClass.RESTRICTED_WRITE,
     "autoset": OperationClass.RESTRICTED_WRITE,
     # 5. 測定・データ取得
     "measure": OperationClass.READ_ONLY,

@@ -1295,6 +1295,8 @@ class FakeScope:
             # 機器の時計(3.24.4-5)。実機実測: DATE? はカンマ、TIME? はコロン区切り
             (rf":?{_mn('SYSTem')}:{_mn('DATE')}\?", lambda m: self._now().strftime("%Y,%m,%d").encode("ascii")),
             (rf":?{_mn('SYSTem')}:{_mn('TIME')}\?", lambda m: self._now().strftime("%H:%M:%S").encode("ascii")),
+            (rf":?{_mn('SYSTem')}:{_mn('DATE')}\s+(\d+),(\d+),(\d+)", lambda m: self._set_clock(date=m.groups())),
+            (rf":?{_mn('SYSTem')}:{_mn('TIME')}\s+(\d+),(\d+),(\d+)", lambda m: self._set_clock(time=m.groups())),
             # オプション照会。`:STATus?`(推奨)と `:VALid?`(後方互換)は同一応答。
             # `*OPT?` は実装しない(Rigol全シリーズで未定義ヘッダ = 沈黙)。
             (
@@ -2271,6 +2273,22 @@ class FakeScope:
 
     def _now(self) -> datetime:
         return self.clock if self.clock is not None else datetime.now()
+
+    def _set_clock(self, date: tuple | None = None, time: tuple | None = None) -> None:
+        """`:SYSTem:DATE y,m,d` / `:TIME h,m,s`(ガイド3.24.4-5)。値は固定の時計として持つ。"""
+        now = self._now()
+        try:
+            if date is not None:
+                y, mo, d = (int(x) for x in date)
+                now = now.replace(year=y, month=mo, day=d)
+            if time is not None:
+                h, mi, s = (int(x) for x in time)
+                now = now.replace(hour=h, minute=mi, second=s)
+        except ValueError:
+            self.error_queue.append(OUT_OF_RANGE)
+            return None
+        self.clock = now.replace(microsecond=0)
+        return None
 
     def _memory_depth_write(self, token: str) -> None:
         """**実機実測**: AUTO は実際の深さ(ここでは 20k)になる。表示ch数で決まる
