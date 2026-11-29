@@ -1325,6 +1325,19 @@ class ScopeDriver:
         self._require("display_settings", "the display settings")
         self.session.write_checked(":DISPlay:CLEar")
 
+    # -- ブザー(issue #104)-------------------------------------------------
+
+    def get_beeper(self) -> bool:
+        """ブザーの ON / OFF(`:SYSTem:BEEPer?`)。"""
+        self._require("beeper", "the beeper")
+        return parse_bool(self.session.query(":SYSTem:BEEPer?"))
+
+    def set_beeper(self, enabled: bool) -> bool:
+        """ブザーの ON / OFF を書き、読み戻した値を返す。"""
+        self._require("beeper", "the beeper")
+        token = _math_bool(enabled, "enabled")
+        return parse_bool(self.session.set_and_verify(f":SYSTem:BEEPer {token}", ":SYSTem:BEEPer?"))
+
     # -- 波形の録画・再生(issue #97)----------------------------------------
 
     def get_recording(self) -> dict:
@@ -1340,6 +1353,7 @@ class ScopeDriver:
             "recording": self.recording_active(),
             "frames": int(parse_nr3(query(":RECord:WRECord:FRAMes?"))),
             "interval_s": parse_nr3(query(":RECord:WRECord:FINTerval?")),
+            "completion_beep": parse_bool(query(":RECord:WRECord:PROMpt?")),
             "max_frames": int(parse_nr3(query(":RECord:WRECord:FMAX?"))),
             "recorded_frames": recorded,
             "current_frame": current if has_frame else None,
@@ -1356,6 +1370,7 @@ class ScopeDriver:
         enabled: bool | None = None,
         frames: int | str | None = None,
         interval_s: float | None = None,
+        completion_beep: bool | None = None,
     ) -> dict:
         """録画の設定。**有効に切り替えると録ったフレームは消える**(実機実測。有効な
         ときに有効を書いても消えるので、値が変わらないときは書かない)。
@@ -1381,6 +1396,7 @@ class ScopeDriver:
         interval = (
             None if interval_s is None else _float_in_range(interval_s, "interval_s", 1e-8, 1.0)
         )
+        beep = None if completion_beep is None else _math_bool(completion_beep, "completion_beep")
         applied: dict[str, object] = {}
         if enabled is not None:
             current = parse_bool(self.session.query(":RECord:WRECord:ENABle?"))
@@ -1404,6 +1420,13 @@ class ScopeDriver:
             applied["interval_s"] = parse_nr3(
                 self.session.set_and_verify(
                     f":RECord:WRECord:FINTerval {interval}", ":RECord:WRECord:FINTerval?"
+                )
+            )
+        if beep is not None:
+            # 録り終えたときのブザー(3.19.10。実機の初期値は ON)
+            applied["completion_beep"] = parse_bool(
+                self.session.set_and_verify(
+                    f":RECord:WRECord:PROMpt {beep}", ":RECord:WRECord:PROMpt?"
                 )
             )
         return applied

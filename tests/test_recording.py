@@ -52,6 +52,7 @@ def test_get_recording_reads_the_state(driver: ScopeDriver) -> None:
         "recorded_frames": 0,
         "current_frame": None,
         "current_time_s": None,
+        "completion_beep": True,
     }
 
 

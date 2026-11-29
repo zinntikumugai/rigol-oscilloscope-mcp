@@ -3414,7 +3414,10 @@ def recording_before(
             driver.configure_recording(enabled=False)
             driver.configure_recording(enabled=True)
             driver.configure_recording(
-                frames=before["frames"], interval_s=before["interval_s"], enabled=before["enabled"]
+                frames=before["frames"],
+                interval_s=before["interval_s"],
+                enabled=before["enabled"],
+                completion_beep=before["completion_beep"],
             )
         except Exception as exc:  # 取り込みの状態も必ず戻す
             failures.append(repr(exc))
@@ -3423,7 +3426,7 @@ def recording_before(
         _report(f"[restore:{tag}] recording 復元後={after}")
         assert not failures, f"録画の設定の復元に失敗: {failures}"
         assert after["recorded_frames"] == 0, after
-        for key in ("enabled", "frames", "interval_s"):
+        for key in ("enabled", "frames", "interval_s", "completion_beep"):
             assert _same(after[key], before[key]), (key, before[key], after[key])
 
 
@@ -3580,3 +3583,25 @@ def test_display_settings_round_trip(control: ControlService, driver: ScopeDrive
     finally:
         driver.configure_display(**before)
         assert driver.get_display() == before
+
+
+# --------------------------------------------------------------------------
+# ブザー(issue #104)
+# --------------------------------------------------------------------------
+
+
+def test_beeper_round_trip(control: ControlService, driver: ScopeDriver) -> None:
+    before = driver.get_beeper()
+    beep0 = driver.get_recording()["completion_beep"]
+    _report(f"[beeper] before={before} completion_beep={beep0}")
+    try:
+        result = control.configure_beeper(driver, not before)
+        assert result["applied"] == {"enabled": not before}
+        assert driver.configure_recording(completion_beep=not beep0) == {"completion_beep": not beep0}
+        assert driver.session.drain_error_queue() == []
+    finally:
+        driver.set_beeper(before)
+        driver.configure_recording(completion_beep=beep0)
+        assert driver.get_beeper() is before
+        assert driver.get_recording()["completion_beep"] is beep0
+

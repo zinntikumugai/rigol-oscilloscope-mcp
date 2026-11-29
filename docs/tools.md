@@ -581,6 +581,7 @@ Phase 3は**同梱スキルで実現した**(サーバー側Toolなし)。測定
 | `configure_logic_analyzer` | SAFE_WRITE | 中(#86) |
 | `configure_display` | SAFE_WRITE | 低(#101) |
 | `get_display` | READ_ONLY | 低(#101) |
+| `configure_beeper` | SAFE_WRITE | 低(#104) |
 | `configure_recording` / `record` / `select_recorded_frame` | SAFE_WRITE | 高(#97) |
 | `get_recording` | READ_ONLY | 高(#97) |
 | `get_logic_analyzer` | READ_ONLY | 中(#86) |
@@ -622,7 +623,7 @@ Phase 3は**同梱スキルで実現した**(サーバー側Toolなし)。測定
 | `configure_acquisition` | SAFE_WRITE | M6 |
 | `raw_scpi` | DANGEROUS_WRITE | 開発用 |
 
-登録Tool数は59(Phase 1: 12 + Phase 2: 7 + Phase 4: 9 + Phase M1: 2 + Phase M2: 6 + Phase M3: 2 + Phase M4: 2 + Phase M6: 2 + Phase M7: 4 + 中優先(#70-#72): 4 + ロジックアナライザ(#86): 2 + 録画・再生(#97): 4 + 時刻の設定(#10): 1 + 表示の設定(#101): 2。`recommend_setup` / `raw_scpi` は未登録)。Phase M1(MATH演算)の詳細は**11章**、Phase M2(カーソル・計測器・ヒストグラム)は**12章**、Phase M3(リファレンス波形)は**13章**、Phase M4(測定の前提設定と統計)は**14章**、Phase M5(トリガ種別)は**15章**、Phase M6(取得モード)は**16章**(`force_trigger` は4章)、Phase M7(イベント検索)は**17章**、Pass/Fail試験は**18章**にある(いずれも既存章番号の参照を壊さないため末尾に追加している)。
+登録Tool数は60(Phase 1: 12 + Phase 2: 7 + Phase 4: 9 + Phase M1: 2 + Phase M2: 6 + Phase M3: 2 + Phase M4: 2 + Phase M6: 2 + Phase M7: 4 + 中優先(#70-#72): 4 + ロジックアナライザ(#86): 2 + 録画・再生(#97): 4 + 時刻の設定(#10): 1 + 表示の設定(#101): 2 + ブザー(#104): 1。`recommend_setup` / `raw_scpi` は未登録)。Phase M1(MATH演算)の詳細は**11章**、Phase M2(カーソル・計測器・ヒストグラム)は**12章**、Phase M3(リファレンス波形)は**13章**、Phase M4(測定の前提設定と統計)は**14章**、Phase M5(トリガ種別)は**15章**、Phase M6(取得モード)は**16章**(`force_trigger` は4章)、Phase M7(イベント検索)は**17章**、Pass/Fail試験は**18章**にある(いずれも既存章番号の参照を壊さないため末尾に追加している)。
 
 将来(Phase 4の残り): `:PERiod` / `:VOLTage:HIGH`/`:LOW`(恒久スキップ。`frequency_hz`/`amplitude_vpp`+`offset_v`で表現可能なため)、DHOファミリの `:SOURce`(番号なし・DGモジュール)対応。Logic Analyzer の設定は20章(issue #86)。
 
@@ -1281,6 +1282,7 @@ MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標
 | `enabled` | 録画機能の有効化(`:RECord:WRECord:ENABle`)。**有効に切り替えると、それまでに録ったフレームは消える**(実機実測。返却に `warning`)。有効なときに有効を書いても消えるので、今の値と同じなら書かない |
 | `frames` | 録るフレーム数。1〜`max_frames`(メモリ深さで決まる。10k点で 31744)か `"max"` |
 | `interval_s` | フレーム間隔 10ns〜1s。実測の間隔は設定より数%長い(0.1s → 約0.106s) |
+| `completion_beep` | 録り終えたときのブザー(`:RECord:WRECord:PROMpt`。初期値 ON。issue #104) |
 
 ### `record` — SAFE_WRITE
 
@@ -1339,4 +1341,12 @@ MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標
 ### `get_display` — READ_ONLY
 
 上の9項目を返す。capability `display_settings`、方言 `display_persistence` / `display_grids`(mho98)
+
+---
+
+## 24. ブザー(issue #104)
+
+### `configure_beeper` — SAFE_WRITE
+
+`enabled`(bool)でブザー(キー音・警告音。`:SYSTem:BEEPer`。ガイド3.24.3)を ON / OFF する。返却は `requested` / `applied` / `changed`。録画完了のブザーは別の設定で、`configure_recording(completion_beep=...)` で切り替える(`get_recording` の `completion_beep`)。capability `beeper`(mho98)
 

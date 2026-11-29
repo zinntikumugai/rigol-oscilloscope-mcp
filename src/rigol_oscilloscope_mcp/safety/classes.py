@@ -61,6 +61,7 @@ TOOL_CLASSES: dict[str, OperationClass] = {
     "get_logic_analyzer": OperationClass.READ_ONLY,
     "configure_display": OperationClass.SAFE_WRITE,
     "get_display": OperationClass.READ_ONLY,
+    "configure_beeper": OperationClass.SAFE_WRITE,
     "configure_recording": OperationClass.SAFE_WRITE,
     "record": OperationClass.SAFE_WRITE,
     "get_recording": OperationClass.READ_ONLY,

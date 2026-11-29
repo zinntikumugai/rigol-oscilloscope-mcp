@@ -44,6 +44,7 @@ EXPECTED = {
     "get_logic_analyzer": "READ_ONLY",
     "configure_display": "SAFE_WRITE",
     "get_display": "READ_ONLY",
+    "configure_beeper": "SAFE_WRITE",
     "configure_recording": "SAFE_WRITE",
     "record": "SAFE_WRITE",
     "get_recording": "READ_ONLY",

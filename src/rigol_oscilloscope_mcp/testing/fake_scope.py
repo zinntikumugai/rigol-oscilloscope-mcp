@@ -1183,6 +1183,8 @@ class FakeScope:
             "cursor_brightness": 80, "rulers": True, "ruler_tracking": False, "color_grade": False,
             "freeze": False,
         }
+        #: ブザー(:SYSTem:BEEPer。issue #104)。実機の初期応答は OFF
+        self.beeper = False
         #: 波形の録画・再生(:RECord。issue #97)。値は実機の初期応答
         self.recording: dict = {
             "enabled": False, "frames": 1000, "interval": 1e-8, "prompt": True,
@@ -1361,6 +1363,10 @@ class FakeScope:
         entries += self._recording_entries()
         entries += self._prop_entries(rf":?{_mn('DISPlay')}", _DISPLAY_PROPS, self.display)
         entries.append((rf":?{_mn('DISPlay')}:{_mn('CLEar')}", lambda m: None))
+        entries += [
+            (rf":?{_mn('SYSTem')}:{_mn('BEEPer')}\?", lambda m: b"1" if self.beeper else b"0"),
+            (rf":?{_mn('SYSTem')}:{_mn('BEEPer')}\s+{_VALUE}", lambda m: setattr(self, "beeper", self._on_off(m.group(1)))),
+        ]
         timebase = rf":?{_mn('TIMebase')}:{_mn('MAIN')}"
         trigger = rf":?{_mn('TRIGger')}"
         edge = rf"{trigger}:{_mn('EDGE')}"
@@ -1820,6 +1826,8 @@ class FakeScope:
             (rf"{w}:{_mn('FRAMes')}\s+{_VALUE}", lambda m: frames(m.group(1))),
             (rf"{w}:FMAX\?", lambda m: str(max_frames).encode()),
             (rf"{w}:{_mn('FINTerval')}\?", lambda m: f"{state['interval']:.6E}".encode()),
+            (rf"{w}:{_mn('PROMpt')}\?", lambda m: b"1" if state["prompt"] else b"0"),
+            (rf"{w}:{_mn('PROMpt')}\s+{_VALUE}", lambda m: state.update(prompt=self._on_off(m.group(1)))),
             (rf"{w}:{_mn('FINTerval')}\s+{_VALUE}", lambda m: interval(m.group(1))),
             (rf"{wr}:FMAX\?", lambda m: str(state["recorded"]).encode()),
             (rf"{wr}:{_mn('FCURrent')}:{_mn('TIME')}\?", lambda m: stamp()),

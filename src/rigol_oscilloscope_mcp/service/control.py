@@ -518,6 +518,15 @@ class ControlService:
             record.after(after)
         return {"requested": requested, "applied": applied, "cleared": clear, "changed": before != after}
 
+    def configure_beeper(self, driver: ScopeDriver, enabled: bool) -> dict:
+        """ブザーの ON / OFF(SAFE_WRITE。issue #104)。"""
+        with self._audited("configure_beeper", {"enabled": enabled}) as record:
+            before = driver.get_beeper()
+            record.before({"enabled": before})
+            applied = driver.set_beeper(enabled)
+            record.after({"enabled": applied})
+        return {"requested": {"enabled": enabled}, "applied": {"enabled": applied}, "changed": before != applied}
+
     def configure_recording(
         self,
         driver: ScopeDriver,
@@ -525,13 +534,16 @@ class ControlService:
         enabled: bool | None = None,
         frames: int | str | None = None,
         interval_s: float | None = None,
+        completion_beep: bool | None = None,
     ) -> dict:
         """録画の設定(SAFE_WRITE。issue #97)。未指定の項目は変更しない。"""
-        requested = _specified({"enabled": enabled, "frames": frames, "interval_s": interval_s})
+        requested = _specified(
+            {"enabled": enabled, "frames": frames, "interval_s": interval_s, "completion_beep": completion_beep}
+        )
         if not requested:
             raise _invalid(
                 "No item to change was specified (specify at least one of enabled / "
-                "frames / interval_s)",
+                "frames / interval_s / completion_beep)",
                 {},
             )
         with self._audited("configure_recording", requested) as record:
