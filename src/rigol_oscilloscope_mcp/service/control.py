@@ -1457,7 +1457,7 @@ class ControlService:
         合わせる(今のずれを15分単位に丸めて時差とみなす。時差に見えなければ指定を
         求める)。検証と推定は承認より前に済ませ、承認前は1コマンドも書かない。
         """
-        from .clock import _timezone_hint  # 時差の推定は時刻の確認と同じ規則で行う
+        from .clock import _TIMEZONE_SLACK_S, _TIMEZONE_STEP_S  # 時刻の確認と同じ規則
 
         driver.check_clock_writable()
         if time is not None and utc_offset is not None:
@@ -1481,16 +1481,20 @@ class ControlService:
             device = driver.get_device_time()
             host = self._now()
             skew = (device - host.replace(tzinfo=None)).total_seconds() if device else 0.0
-            hint = _timezone_hint(skew)
-            host_offset = host.utcoffset() or timedelta(0)
-            if hint is not None:
-                offset = host_offset + _parse_utc_offset(hint[0])
-            elif abs(skew) <= 120.0:
-                offset = host_offset  # 時差なし(ホストと同じタイムゾーン)
-            else:
+            # ずれは機器とホストの**相対**の時差 + 時計のずれ。15分単位に丸めた分を時差
+            # とみなし(7.5分未満は時差なし = ただのずれ)、ホストの時差を足して絶対値にする
+            steps = round(skew / _TIMEZONE_STEP_S)
+            if steps and abs(skew - steps * _TIMEZONE_STEP_S) > _TIMEZONE_SLACK_S:
                 raise _invalid(
                     f"the instrument clock is {skew:+.0f} s off the host and that does not "
                     "look like a timezone difference; pass utc_offset (e.g. \"+09:00\") or time",
+                    {"time_skew_s": round(skew, 1)},
+                )
+            offset = (host.utcoffset() or timedelta(0)) + timedelta(seconds=steps * _TIMEZONE_STEP_S)
+            if not timedelta(hours=-12) <= offset <= timedelta(hours=14):
+                raise _invalid(
+                    f"the inferred instrument timezone ({_format_utc_offset(offset)}) is out of "
+                    "range; pass utc_offset (e.g. \"+09:00\") or time",
                     {"time_skew_s": round(skew, 1)},
                 )
         offset_text = None if offset is None else _format_utc_offset(offset)
@@ -1502,15 +1506,28 @@ class ControlService:
             description=_SET_CLOCK_DESCRIPTION,
             risk=_SET_CLOCK_RISK,
         )
-        if target is None:
-            # 承認後に計算する(承認を待つ間に時刻が進むため)
-            target = (self._now().astimezone(timezone.utc) + offset).replace(tzinfo=None)
-        target = target.replace(microsecond=0)
-        with self._audited("set_device_clock", {"time": target.isoformat(), "utc_offset": offset_text}) as record:
+        with self._audited("set_device_clock", {"time": time, "utc_offset": offset_text}) as record:
             record.before({"device_time": str(driver.get_device_time())})
+            if target is None:
+                # 承認後に計算する(承認を待つ間に時刻が進むため)。機器は秒単位でしか
+                # 持てないので、ホストの時計が次の秒に変わる瞬間まで待ってその秒を書く
+                # (実機実測: 秒未満を切り捨てて書くと1〜2秒遅れ、境目で書くと −0.1秒)
+                host = self._now()
+                self._sleep(1.0 - host.microsecond / 1e6)
+                aligned = host.replace(microsecond=0) + timedelta(seconds=1)
+                target = (aligned.astimezone(timezone.utc) + offset).replace(tzinfo=None)
+            target = target.replace(microsecond=0)
             written = driver.set_device_time(target)
             record.after({"device_time": written.isoformat()})
-        return {"result": "ok", "device_time": written.isoformat(), "utc_offset": offset_text}
+        result: dict = {
+            "result": "ok",
+            "requested": target.isoformat(),
+            "applied": written.isoformat(),
+            "utc_offset": offset_text,
+        }
+        if abs((written - target).total_seconds()) >= 2.0:
+            result["warning"] = "the instrument clock read back differs from the requested time"
+        return result
 
     # -- 承認(Requirements.md 6.2)---------------------------------------
 

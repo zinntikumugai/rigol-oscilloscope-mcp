@@ -42,6 +42,7 @@ def driver(scope: FakeScope) -> ScopeDriver:
 def control(tmp_path) -> ControlService:
     service = ControlService(ConfirmTokenStore(), AuditLogger(tmp_path / "audit.jsonl"))
     service._now = lambda: HOST_NOW
+    service._sleep = lambda s: None  # 秒の境目までの待ちを詰める
     return service
 
 
@@ -68,20 +69,21 @@ def test_default_keeps_the_device_timezone(
     result = confirmed(control, driver)
 
     assert result["utc_offset"] == "+09:00"
-    assert result["device_time"] == "2026-11-30T02:30:00"
-    assert driver.get_device_time() == datetime(2026, 11, 30, 2, 30, 0)
+    # ホストの次の秒(17:30:01)に合わせて書く
+    assert result["applied"] == "2026-11-30T02:30:01"
+    assert driver.get_device_time() == datetime(2026, 11, 30, 2, 30, 1)
 
 
 def test_utc_offset_sets_that_timezone(driver: ScopeDriver, control: ControlService) -> None:
     result = confirmed(control, driver, utc_offset="+00:00")
 
-    assert result["device_time"] == "2026-11-29T17:30:00"
+    assert result["applied"] == "2026-11-29T17:30:01"
 
 
 def test_explicit_time(driver: ScopeDriver, control: ControlService) -> None:
     result = confirmed(control, driver, time="2027-03-04T05:06:07")
 
-    assert result["device_time"] == "2027-03-04T05:06:07"
+    assert result["applied"] == "2027-03-04T05:06:07"
 
 
 def test_nothing_is_sent_before_confirmation(
@@ -139,3 +141,43 @@ def test_unsupported_profile_sends_nothing(scope: FakeScope, control: ControlSer
 
     assert excinfo.value.code == ErrorCode.UNSUPPORTED_FEATURE
     assert scope.command_log == []
+
+
+def test_default_works_when_the_host_is_not_on_utc(driver: ScopeDriver, scope: FakeScope) -> None:
+    """ホストが −08:00、機器が +09:00 なら、ずれ(+17時間)は相対値。絶対の時差は +09:00。"""
+    service = ControlService(ConfirmTokenStore(), AuditLogger(None))
+    pacific = timezone(timedelta(hours=-8))
+    service._now = lambda: HOST_NOW.astimezone(pacific)
+    service._sleep = lambda s: None
+
+    result = confirmed(service, driver)
+
+    assert result["utc_offset"] == "+09:00"
+    assert result["applied"] == "2026-11-30T02:30:01"
+
+
+def test_plain_drift_beyond_two_minutes_is_synced_in_the_same_timezone(
+    driver: ScopeDriver, control: ControlService, scope: FakeScope
+) -> None:
+    """時差なしで5分遅れているだけなら、同じタイムゾーンとして合わせる。"""
+    scope.clock = HOST_NOW.replace(tzinfo=None) - timedelta(minutes=5)
+
+    result = confirmed(control, driver)
+
+    assert result["utc_offset"] == "+00:00"
+    assert result["applied"] == "2026-11-29T17:30:01"
+
+
+def test_time_is_written_before_the_date(driver: ScopeDriver, scope: FakeScope) -> None:
+    """日付を先に書くと、書く間に機器の日付が変わったとき1日ずれる。時刻 → 日付の順。"""
+    driver.set_device_time(datetime(2026, 1, 2, 3, 4, 5))
+
+    sent = [c for c in scope.command_log if "?" not in c]
+    assert sent.index(":SYSTem:TIME 3,4,5") < sent.index(":SYSTem:DATE 2026,1,2")
+
+
+def test_result_reports_requested_and_applied(driver: ScopeDriver, control: ControlService) -> None:
+    result = confirmed(control, driver, time="2027-03-04T05:06:07")
+
+    assert result["requested"] == "2027-03-04T05:06:07"
+    assert result["applied"] == "2027-03-04T05:06:07"
