@@ -1155,6 +1155,7 @@ class FakeScope:
         self.recording: dict = {
             "enabled": False, "frames": 1000, "interval": 1e-8, "prompt": True,
             "recorded": 0, "current": 0, "running": False, "remaining": 0,
+            "selected": False,  # 録ったフレームを選んでいるか(:WAVeform:DATA? の中身が変わる)
         }
         #: 録画を始めてから `OPERate?` が RUN を返す回数(0 なら即座に録り終える)
         self.recording_polls = 0
@@ -2257,7 +2258,7 @@ class FakeScope:
     def _frame_payload(self) -> bytes:
         """`:WAVeform:DATA?` の中身。録ったフレームを選んでいれば、そのフレームの波形
         (フェイクではフレーム番号ぶん値をずらす。実機は選んだフレームを返す。V-1)。"""
-        if not self.recording.get("selected"):
+        if not self.recording["selected"]:
             return self._waveform_payload
         shift = self.recording["current"]
         return bytes(min(255, b + shift) for b in self._waveform_payload)
