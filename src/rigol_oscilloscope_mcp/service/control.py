@@ -476,6 +476,95 @@ class ControlService:
             record.after(after)
         return {"requested": requested, "applied": applied, "changed": before != after}
 
+    def configure_recording(
+        self,
+        driver: ScopeDriver,
+        *,
+        enabled: bool | None = None,
+        frames: int | str | None = None,
+        interval_s: float | None = None,
+    ) -> dict:
+        """録画の設定(SAFE_WRITE。issue #97)。未指定の項目は変更しない。"""
+        requested = _specified({"enabled": enabled, "frames": frames, "interval_s": interval_s})
+        if not requested:
+            raise _invalid(
+                "No item to change was specified (specify at least one of enabled / "
+                "frames / interval_s)",
+                {},
+            )
+        with self._audited("configure_recording", requested) as record:
+            before = driver.get_recording()
+            record.before(before)
+            applied = driver.configure_recording(**requested)
+            after = driver.get_recording()
+            record.after(after)
+        result = {"requested": requested, "applied": applied, "changed": before != after}
+        if enabled and before["recorded_frames"] and not after["recorded_frames"]:
+            result["warning"] = (
+                f"enabling recording discarded the {before['recorded_frames']} frames "
+                "recorded before"
+            )
+        return result
+
+    def record(self, driver: ScopeDriver, action: str, wait_s: float | None = None) -> dict:
+        """録画を始める / 止める(SAFE_WRITE。issue #97)。
+
+        `wait_s` を渡すと、録り終える(録画が止まる)まで最大その秒数だけ待つ。
+        待つあいだは `_sleep`(サーバーではロックを外す)。別の取り込み操作が
+        割り込んだら待つのをやめる(`_acquisition` と同じ)。
+        """
+        if action not in ("start", "stop"):
+            raise _invalid(
+                f"action must be 'start' or 'stop': {action!r}",
+                {"action": action, "allowed": ["start", "stop"]},
+            )
+        _validate_wait(wait_s)
+        requested: dict = {"action": action, **({} if wait_s is None else {"wait_s": wait_s})}
+        with self._audited("record", requested) as audit:
+            if action == "stop":
+                driver.stop_recording()
+                # 待っている record(start) に「途中で止められた」と分かるようにする
+                self._acquisition_epoch += 1
+                state = driver.get_recording()
+                audit.after(state)
+                return {"result": "ok", "recording": state}
+            driver.start_recording()
+            self._acquisition_epoch += 1
+            mine = self._acquisition_epoch
+            interrupted = False
+            active = driver.recording_active()
+            if wait_s is not None:
+                deadline = time.monotonic() + wait_s
+                while active:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    self._sleep(min(_WAIT_POLL_S, remaining))
+                    if self._acquisition_epoch != mine:
+                        interrupted = True
+                        break
+                    active = driver.recording_active()
+            state = driver.get_recording()
+            audit.after(state)
+        result: dict = {"result": "ok", "recording": state}
+        if wait_s is not None:
+            # 録画が止まっただけでなく、設定したフレーム数を録り終えていること
+            result["completed"] = (
+                not state["recording"]
+                and state["recorded_frames"] >= state["frames"]
+                and not interrupted
+            )
+            result["interrupted"] = interrupted
+        return result
+
+    def select_recorded_frame(self, driver: ScopeDriver, frame: int) -> dict:
+        """再生するフレームを選ぶ(SAFE_WRITE。issue #97)。表示とデータの読み出し先が
+        変わるだけで、録ったフレームは変わらない。"""
+        with self._audited("select_recorded_frame", {"frame": frame}) as audit:
+            selected = driver.select_recorded_frame(frame)
+            audit.after(selected)
+        return selected
+
     def configure_logic_analyzer(
         self,
         driver: ScopeDriver,

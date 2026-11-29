@@ -50,6 +50,7 @@ from rigol_oscilloscope_mcp.service import (
     get_timebase_dict,
     get_trigger_dict,
 )
+from rigol_oscilloscope_mcp.service.waveform import read_samples
 
 pytestmark = [pytest.mark.device, pytest.mark.device_write]
 
@@ -3374,4 +3375,121 @@ def test_counter_on_a_digital_channel_reads_the_board_pwm(
             break
     _report(f"[la-board] counter={result}")
     assert result["value"] == pytest.approx(1000.0, rel=0.01)
+    assert driver.session.drain_error_queue() == []
+
+
+# --------------------------------------------------------------------------
+# 波形の録画・再生(issue #97)
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def recording_before(
+    request: pytest.FixtureRequest, control: ControlService, driver: ScopeDriver
+) -> Iterator[dict]:
+    """録画の設定と取り込みの RUN/STOP を控え、teardownで戻す。
+
+    **録ったフレームは戻せない**(録画を有効に戻すと消える。実機実測)。テストの
+    前から録ったフレームがあれば、消してしまわないよう skip する。
+    """
+    before = driver.get_recording()
+    running = get_acquisition_dict(driver)["running"]
+    tag = request.node.name
+    _report(f"[before:{tag}] recording={before} running={running}")
+    if before["recorded_frames"]:
+        pytest.skip(f"録ったフレームが {before['recorded_frames']} 枚ある(消してしまうので検証しない)")
+    try:
+        yield before
+    finally:
+        failures: list[str] = []
+        try:
+            driver.stop_recording()
+            # テストで録ったフレームを消す(無効 → 有効の切り替えで消える。実機実測)。
+            # 開始時は0枚だった(そうでなければ skip している)ので、0枚に戻すのが復元
+            driver.configure_recording(enabled=False)
+            driver.configure_recording(enabled=True)
+            driver.configure_recording(
+                frames=before["frames"], interval_s=before["interval_s"], enabled=before["enabled"]
+            )
+        except Exception as exc:  # 取り込みの状態も必ず戻す
+            failures.append(repr(exc))
+        (control.run if running else control.stop)(driver)
+        after = driver.get_recording()
+        _report(f"[restore:{tag}] recording 復元後={after}")
+        assert not failures, f"録画の設定の復元に失敗: {failures}"
+        assert after["recorded_frames"] == 0, after
+        for key in ("enabled", "frames", "interval_s"):
+            assert _same(after[key], before[key]), (key, before[key], after[key])
+
+
+def test_recording_round_trip(
+    control: ControlService,
+    driver: ScopeDriver,
+    device_config: Config,
+    recording_before: dict,
+    timebase_before: dict,
+) -> None:
+    """10フレーム録り、選んだフレームの時刻と波形が読めること。"""
+    control.configure_timebase(driver, scale_s_per_div=5e-4)
+    control.configure_recording(driver, enabled=True, frames=10, interval_s=0.1)
+
+    result = control.record(driver, "start", wait_s=10.0)
+    _report(f"[recording] {result}")
+    assert result["completed"] is True
+    assert result["recording"]["recorded_frames"] == 10
+
+    first = control.select_recorded_frame(driver, 2)
+    last = control.select_recorded_frame(driver, 10)
+    _report(f"[recording] frame2={first} frame10={last}")
+    # フレーム間隔は設定(0.1s)以上。8フレーム分なので 0.8秒以上離れている
+    assert last["time_s"] - first["time_s"] >= 0.8
+    samples = read_samples(driver, device_config, "CH1").samples
+    assert len(samples) > 0
+    assert driver.session.drain_error_queue() == []
+
+
+@requires_afg_output
+@requires_afg_loopback
+@pytest.mark.parametrize("afg_loopback", _loopback_pairs()[:1], indirect=True)
+def test_recorded_frames_hold_the_waveform_of_their_time(
+    control: ControlService,
+    driver: ScopeDriver,
+    device_config: Config,
+    generation: int,
+    afg_loopback: tuple[int, str],
+    recording_before: dict,
+    timebase_before: dict,
+    trigger_before: dict,
+) -> None:
+    """**V-1**: 録画中に AFG の振幅を上げていくと、後から選んだフレームの波形の
+    振幅がフレームの順に並ぶ(= 選んだフレームの波形が `:WAVeform:DATA?` で読める)。"""
+    afg_channel, scope_channel = afg_loopback
+    control.configure_channel(driver, generation, scope_channel, enabled=True, scale_v_per_div=1.0)
+    control.configure_timebase(driver, scale_s_per_div=5e-4)
+    control.configure_trigger(
+        driver, type="edge", source=scope_channel, level_v=0.0, slope="rising", sweep_mode="auto"
+    )
+    control.disable_afg(driver, afg_channel)
+    control.configure_afg(driver, afg_channel, waveform="sine", frequency_hz=1000.0,
+                          amplitude_vpp=0.5, offset_v=0.0, impedance="highz")
+    _enable_afg_confirmed(control, driver, generation, afg_channel)
+    control.run(driver)
+    control.configure_recording(driver, enabled=True, frames=10, interval_s=0.2)
+
+    driver.start_recording()
+    amplitude = 0.5
+    deadline = time.monotonic() + 10.0
+    while driver.recording_active() and time.monotonic() < deadline:
+        time.sleep(0.2)
+        amplitude = round(min(amplitude + 0.2, 3.0), 2)
+        driver.configure_afg(afg_channel, amplitude_vpp=amplitude)
+    assert driver.get_recording()["recorded_frames"] == 10
+
+    vpp = []
+    for frame in (1, 4, 7, 10):
+        control.select_recorded_frame(driver, frame)
+        samples = read_samples(driver, device_config, scope_channel).samples
+        vpp.append(max(samples) - min(samples))
+    _report(f"[recording] AFG{afg_channel}→{scope_channel} frames 1/4/7/10 vpp={vpp}")
+    assert vpp == sorted(vpp) and vpp[-1] > vpp[0] * 1.5, vpp
     assert driver.session.drain_error_queue() == []

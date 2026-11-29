@@ -59,6 +59,10 @@ TOOL_CLASSES: dict[str, OperationClass] = {
     "configure_autoset": OperationClass.SAFE_WRITE,
     "configure_logic_analyzer": OperationClass.SAFE_WRITE,
     "get_logic_analyzer": OperationClass.READ_ONLY,
+    "configure_recording": OperationClass.SAFE_WRITE,
+    "record": OperationClass.SAFE_WRITE,
+    "get_recording": OperationClass.READ_ONLY,
+    "select_recorded_frame": OperationClass.SAFE_WRITE,
     "get_measurement_histogram": OperationClass.READ_ONLY,
 
     "save_setup": OperationClass.READ_ONLY,
