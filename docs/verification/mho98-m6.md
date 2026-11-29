@@ -520,3 +520,18 @@ BUS2 を IIS モードにして **`:BUS2:THReshold? I2SClk`**(ガイド3.4.9 に
 - `:SYSTem:BEEPer?` → `0`、`:RECord:WRECord:PROMpt?` → `1`(録画完了のブザーは初期値 ON)
 - write(`-k beeper`): ブザーと録画完了のブザーをそれぞれ反転して読み戻し、元へ戻した → **1 passed**。録画の後片付け(`recording_before`)も完了のブザーを戻すようにした
 
+## 29. ボード線図(issue #102、2026-11-29)
+
+- 読み取り(`:BODeplot:ENABle` / `:RUNStop` / `:SWEeptype` / `:REF:IN` / `:REF:OUT` / `:STARt` / `:STOP` / `:POINts` / `:GAINcurve:ENABle` / `:PHASEcurve:ENABle`)はすべて No error。初期値: 0 / 0 / LOG / CHAN1 / CHAN2 / 100 / 1e6 / 10 / 1 / 1。**`:VOLTage?` は範囲の引数が要る**(引数なしは `-109` で沈黙 → `? ALL` で 0.2)
+- `:REF:OUT` を入力と同じ CH1 にすると **`-222`**
+- 実行(1k〜100kHz、10点/decade): 20秒で 15.85kHz まで(1点あたり約1.5秒)。画面にゲイン・位相曲線と、掃引中の点(`Freq=15.85kHz Gain=-57.15dB Phase=-3.13°`)が出る。数値を返すクエリは無い(V-7 確定)
+- **副作用**: 実行中に CH1 2V/div DC → 100mV/div **AC**、CH2 → 10mV/div AC、時間軸 200µs → 2〜20ms/div、メモリ深さ 10k → 100k。有効にすると AFG2 が、無効にすると AFG1 も **OFF**。`restore_setup` でチャンネル・時間軸・メモリ深さは戻るが、**AFG の出力状態は戻らない**
+- write(`-k bode`、AFG 出力とループバックのゲートつき): 設定一式を読み → 設定 → 承認つきで実行 → 掃引中を確認 → 画面を取得 → 停止 → ボード線図の設定・`restore_setup`・AFG 出力を戻す → **1 passed** を3回連続、前後比較の戻し忘れ0件。最初の1回は、直前の手動確認で機器が書き換わったままだったため後片付けの途中で接続が切れ、手で戻した
+
+## 30. ナビゲーション(issue #103、2026-11-29。見送り)
+
+- `:NAVigate:ENABle?` → 0、`:MODE?` → TIME、`:TIME:SPEed?` → NORM(読み取りは No error)
+- 取り込み中(RUN): `:NAVigate:MODE` の変更・`:TIME:NEXT` とも **`-200`**
+- 停止中: ナビゲーションを有効にしてから `:MODE SEARch` は通るが、`:NAVigate:SEARch:STARt` / `NEXT` / `BACK` / `END` は**常に `-200`**(検索結果 2〜10件あり)。`:TIME:NEXT` / `:STARt` / `:PLAY ON` は No error
+- 検索のイベントへ画面を移すのは、検索結果の時刻を `configure_timebase(position_s=...)` に渡せば同じことができるので、Tool は作らない。ナビゲーションの有効化で検索も切れた(後片付けで確認)
+

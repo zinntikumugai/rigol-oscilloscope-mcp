@@ -70,6 +70,25 @@ _SET_CLOCK_RISK = (
 _UTC_OFFSET_RE = re.compile(r"([+-])(\d{2}):(\d{2})")
 _WALL_CLOCK_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
 
+_BODE_DESCRIPTION = "Run a bode plot (frequency sweep from the built-in generator)"
+_BODE_RISK = (
+    "The built-in signal generator drives a swept sine into whatever is connected to "
+    "the AFG output. The scope also changes the vertical scale and coupling of the "
+    "input/output channels, the timebase and the memory depth, and turns the AFG "
+    "outputs off. Save the setup first (save_setup) to bring the settings back with "
+    "restore_setup; the AFG outputs are not restored by it."
+)
+_BODE_RUN_NOTE = (
+    "The sweep is running (it takes a while: about 1.5 s per point). The gain and "
+    "phase curves are only drawn on the screen; check them with capture_screenshot, "
+    "and call stop_bode_plot when done."
+)
+_BODE_STOP_NOTE = (
+    "The bode plot is off. The scope left the channel scales/coupling, timebase and "
+    "memory depth as the bode plot set them, and the AFG outputs are off; use "
+    "restore_setup with a setup saved before, and enable_afg if outputs are needed."
+)
+
 _RESTORE_SETUP_NOTE = (
     "The setup was restored. Settings have been replaced; read them back with "
     "get_state before relying on them."
@@ -528,6 +547,40 @@ class ControlService:
             applied = driver.set_beeper(enabled)
             record.after({"enabled": applied})
         return {"requested": {"enabled": enabled}, "applied": {"enabled": applied}, "changed": before != applied}
+
+    def configure_bode_plot(self, driver: ScopeDriver, **settings: object) -> dict:
+        """ボード線図の設定(SAFE_WRITE。issue #102)。実行はしない。"""
+        requested = _specified(settings)
+        if not requested:
+            raise _invalid("No item to change was specified", {})
+        with self._audited("configure_bode_plot", requested) as record:
+            applied = driver.configure_bode_plot(**requested)
+            record.after(applied)
+        return {"requested": requested, "applied": applied}
+
+    def run_bode_plot(
+        self, driver: ScopeDriver, generation: int, confirm_token: str | None = None
+    ) -> dict:
+        """ボード線図を実行する(DANGEROUS_WRITE。AFG から信号が出る)。承認を要求する。"""
+        driver.get_bode_plot()  # 非対応機種は承認より前に UNSUPPORTED_FEATURE
+        self._require_confirmation(
+            "run_bode_plot", {}, generation, confirm_token,
+            description=_BODE_DESCRIPTION, risk=_BODE_RISK,
+        )
+        with self._audited("run_bode_plot", {}) as record:
+            self._acquisition_epoch += 1  # 取り込みの設定も変わる
+            driver.start_bode_plot()
+            state = driver.get_bode_plot()
+            record.after(state)
+        return {"result": "ok", "bode_plot": state, "note": _BODE_RUN_NOTE}
+
+    def stop_bode_plot(self, driver: ScopeDriver) -> dict:
+        """ボード線図を止めて無効にする(SAFE_WRITE)。"""
+        with self._audited("stop_bode_plot", {}) as record:
+            driver.stop_bode_plot()
+            state = driver.get_bode_plot()
+            record.after(state)
+        return {"result": "ok", "bode_plot": state, "note": _BODE_STOP_NOTE}
 
     def configure_recording(
         self,

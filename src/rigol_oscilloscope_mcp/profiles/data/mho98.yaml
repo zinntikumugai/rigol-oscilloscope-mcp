@@ -48,6 +48,8 @@ capabilities:
   display_settings: true
   # ブザー(:SYSTem:BEEPer。ガイド3.24.3。issue #104)
   beeper: true
+  # ボード線図(:BODeplot。ガイド3.5。issue #102)。内蔵 AFG で掃引する(ライセンス不要)
+  bode_plot: true
   # トリガのノイズ除去(:TRIGger:NREJect。ガイド3.27.6。issue #99)
   trigger_noise_reject: true
   # 設定の一括保存・復元(:SYSTem:SETup。ガイド3.24.20。issue #72)。実機実測: 応答は
@@ -150,6 +152,8 @@ dialect:
     "10": "10"
     infinite: INFinite
   display_grids: {full: FULL, half: HALF, none: NONE}
+  # ボード線図の掃引の種類(3.5.3)
+  bode_sweep_types: {log: LOG, linear: LINE}
   # トリガの結合(:TRIGger:COUPling。ガイド3.27.2。issue #99)。読み戻しは短形(LFR 等)
   trigger_couplings: {dc: DC, ac: AC, lf_reject: LFReject, hf_reject: HFReject}
   # :RECord:WREPlay:FCURrent を書いてから、そのフレームの時刻(:FCURrent:TIME?)が

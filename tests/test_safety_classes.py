@@ -45,6 +45,10 @@ EXPECTED = {
     "configure_display": "SAFE_WRITE",
     "get_display": "READ_ONLY",
     "configure_beeper": "SAFE_WRITE",
+    "configure_bode_plot": "SAFE_WRITE",
+    "get_bode_plot": "READ_ONLY",
+    "run_bode_plot": "DANGEROUS_WRITE",
+    "stop_bode_plot": "SAFE_WRITE",
     "configure_recording": "SAFE_WRITE",
     "record": "SAFE_WRITE",
     "get_recording": "READ_ONLY",
@@ -129,4 +133,4 @@ def test_dangerous_and_restricted_sets() -> None:
         for tool, cls in TOOL_CLASSES.items()
         if cls in (OperationClass.RESTRICTED_WRITE, OperationClass.DANGEROUS_WRITE)
     }
-    assert needs_confirm == {"autoset", "enable_afg", "raw_scpi", "set_device_clock", "restore_setup"}
+    assert needs_confirm == {"autoset", "enable_afg", "raw_scpi", "set_device_clock", "run_bode_plot", "restore_setup"}
