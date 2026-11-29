@@ -119,10 +119,10 @@ dialect:
     phase_rise_fall: RFPHase
     phase_fall_rise: FRPHase
     phase_fall_fall: FFPHase
-  # トリガ種別(ガイド3.27.1 の :TRIGger:MODE の値)。標準搭載のみ宣言する。
-  # **video はロードマップで低優先、iis / flexray / m1553 はライセンス必須の
-  # ため意図的に不在** — 不在がそのままゲート(4.2の原則)。
-  # シリアル系(rs232 / iic / spi / can / lin)はM5後半で追加する。
+  # トリガ種別(ガイド3.27.1 の :TRIGger:MODE の値)。標準搭載のみ宣言する(17種:
+  # 非シリアル12 + シリアル5。video は issue #100 で追加)。**iis / flexray / m1553 は
+  # ライセンス必須のためここには置かず**、trigger_option_types で導入済みのときだけ
+  # 使う — 不在がそのままゲート(4.2の原則)。
   #
   # **罠**: MODEのトークンとサブツリー名が一致しない種別が2つある。
   #   window     → MODEは WINDow(単数)/ サブツリーは :TRIGger:WINDows(複数)

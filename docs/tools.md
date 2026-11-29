@@ -1062,7 +1062,7 @@ MATH演算の現在設定を読む。**書き込みは一切行わず**、表示
 
 ## 15. トリガ種別(Phase M5)
 
-MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標準搭載の11種**を `configure_trigger` の `type` + `settings` で開放している(オプション必須の IIS / FlexRay / MIL-STD-1553 は導入済みのときだけ使える(issue #74、下記)。Video は issue #100 で追加)。
+MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標準搭載の非シリアル12種**(video は issue #100 で追加)とシリアル5種を `configure_trigger` の `type` + `settings` で開放している(オプション必須の IIS / FlexRay / MIL-STD-1553 は導入済みのときだけ使える(issue #74、下記)。Video は issue #100 で追加)。
 
 新Toolは増やしていない。種別ごとの引数差は `configure_decode` と同じ `settings` オブジェクトで吸収する。
 

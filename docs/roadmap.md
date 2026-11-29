@@ -60,7 +60,7 @@
 
 ### 1.2 M5 — トリガ種別の開放(完了)
 
-**標準搭載の16種を実装済み**(非シリアル11種 + シリアルバス5種)。`configure_trigger` の `type` + `settings` で、新Toolは増やしていない(詳細は [tools.md](tools.md) 15章)。**16種すべてを実機で往復検証済み**(2026-08-29。[verification/mho98-m4-m5.md](verification/mho98-m4-m5.md))。実測で**実装バグ3件**(pattern / duration の ch別リスト、LIN の DATA が2進マスク)が判明し反映済み。
+**標準搭載の17種を実装済み**(非シリアル12種 + シリアルバス5種。12種目の video は issue #100 で追加)。`configure_trigger` の `type` + `settings` で、新Toolは増やしていない(詳細は [tools.md](tools.md) 15章)。**17種すべてを実機で往復検証済み**(16種は 2026-08-29。[verification/mho98-m4-m5.md](verification/mho98-m4-m5.md)。video は 2026-11-29、[verification/mho98-m6.md](verification/mho98-m6.md) §25)。実測で**実装バグ3件**(pattern / duration の ch別リスト、LIN の DATA が2進マスク)が判明し反映済み。
 
 オプション必須の3種(FlexRay / I2S / MIL-STD-1553)は issue #74 で追加した(2章)。Video は issue #100 で追加した。
 
