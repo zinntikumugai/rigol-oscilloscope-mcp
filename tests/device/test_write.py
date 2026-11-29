@@ -3600,8 +3600,16 @@ def test_beeper_round_trip(control: ControlService, driver: ScopeDriver) -> None
         assert driver.configure_recording(completion_beep=not beep0) == {"completion_beep": not beep0}
         assert driver.session.drain_error_queue() == []
     finally:
-        driver.set_beeper(before)
-        driver.configure_recording(completion_beep=beep0)
+        failures: list[str] = []
+        for name, restore in (
+            ("beeper", lambda: driver.set_beeper(before)),
+            ("completion_beep", lambda: driver.configure_recording(completion_beep=beep0)),
+        ):
+            try:  # 片方が失敗しても、もう片方は必ず戻す
+                restore()
+            except Exception as exc:
+                failures.append(f"{name}: {exc!r}")
+        assert not failures, f"ブザーの復元に失敗: {failures}"
         assert driver.get_beeper() is before
         assert driver.get_recording()["completion_beep"] is beep0
 

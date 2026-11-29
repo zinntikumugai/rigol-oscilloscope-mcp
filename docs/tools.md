@@ -1348,5 +1348,5 @@ MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標
 
 ### `configure_beeper` — SAFE_WRITE
 
-`enabled`(bool)でブザー(キー音・警告音。`:SYSTem:BEEPer`。ガイド3.24.3)を ON / OFF する。返却は `requested` / `applied` / `changed`。録画完了のブザーは別の設定で、`configure_recording(completion_beep=...)` で切り替える(`get_recording` の `completion_beep`)。capability `beeper`(mho98)
+`enabled`(bool)でブザー(キー音・警告音。`:SYSTem:BEEPer`。ガイド3.24.3)を ON / OFF する。返却は `requested` / `applied` / `changed`。今の状態は `get_capabilities` の `hardware.beeper` で読める。録画完了のブザーは別の設定で、`configure_recording(completion_beep=...)` で切り替える(`get_recording` の `completion_beep`)。capability `beeper`(mho98)
 

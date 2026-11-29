@@ -1269,6 +1269,8 @@ class ScopeDriver:
         options = self.get_autoset_options()
         if options:
             info["autoset_options"] = options
+        if self.profile.supports("beeper"):
+            info["beeper"] = self.get_beeper()  # 読み取りだけで分かるように(issue #104)
         return info
 
     def configure_autoset_options(self, **values: object) -> dict:

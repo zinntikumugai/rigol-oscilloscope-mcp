@@ -1768,7 +1768,8 @@ def create_server(
     def configure_beeper(enabled: bool) -> dict:
         """Turn the instrument's beeper (key and alert sounds) on or off. The beep
         at the end of a recording is set separately with
-        configure_recording(completion_beep=...)."""
+        configure_recording(completion_beep=...). The current state is in
+        get_capabilities (hardware.beeper)."""
         return control.configure_beeper(manager.require_scope(), enabled)
 
     @_register
@@ -1785,7 +1786,7 @@ def create_server(
     @_register
     def get_recording() -> dict:
         """Read the recording state: whether it is enabled or running, the frame
-        count and interval settings, max_frames (what fits in memory),
+        count and interval settings, completion_beep, max_frames (what fits in memory),
         recorded_frames, and the selected frame with its time stamp in seconds
         (relative to the first frame).
         """

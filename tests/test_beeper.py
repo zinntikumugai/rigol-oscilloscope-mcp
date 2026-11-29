@@ -68,3 +68,30 @@ def test_unsupported_profile_sends_nothing(scope: FakeScope) -> None:
 
     assert excinfo.value.code == ErrorCode.UNSUPPORTED_FEATURE
     assert scope.command_log == []
+
+
+def test_control_configure_recording_completion_beep(driver: ScopeDriver, tmp_path) -> None:
+    control = ControlService(ConfirmTokenStore(), AuditLogger(tmp_path / "audit.jsonl"))
+
+    result = control.configure_recording(driver, completion_beep=False)
+
+    assert result["requested"] == {"completion_beep": False}
+    assert result["applied"] == {"completion_beep": False}
+    assert result["changed"] is True
+
+
+def test_configure_beeper_rejects_non_bool_before_reading(
+    driver: ScopeDriver, scope: FakeScope, tmp_path
+) -> None:
+    control = ControlService(ConfirmTokenStore(), AuditLogger(tmp_path / "audit.jsonl"))
+    scope.command_log.clear()
+
+    with pytest.raises(ScopeError):
+        control.configure_beeper(driver, "on")
+
+    assert scope.command_log == []
+
+
+def test_beeper_state_is_in_the_hardware_info(driver: ScopeDriver) -> None:
+    assert driver.get_hardware_info()["beeper"] is False
+

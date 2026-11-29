@@ -520,6 +520,8 @@ class ControlService:
 
     def configure_beeper(self, driver: ScopeDriver, enabled: bool) -> dict:
         """ブザーの ON / OFF(SAFE_WRITE。issue #104)。"""
+        if not isinstance(enabled, bool):  # 機器を読む前に拒否する
+            raise _invalid(f"enabled must be true or false: {enabled!r}", {"enabled": enabled})
         with self._audited("configure_beeper", {"enabled": enabled}) as record:
             before = driver.get_beeper()
             record.before({"enabled": before})
