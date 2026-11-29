@@ -16,7 +16,9 @@ Safety Layer(confirmトークン・監査ログ)とドライバの結合点。�
 from __future__ import annotations
 
 import hashlib
+import re
 import time
+from datetime import datetime, timedelta, timezone
 from collections.abc import Callable
 from dataclasses import asdict
 
@@ -60,6 +62,13 @@ _RESTORE_SETUP_RISK = (
     "etc.) are replaced by the ones in the file, and the current settings are "
     "lost unless they were saved first with save_setup."
 )
+_SET_CLOCK_DESCRIPTION = "Set the instrument clock"
+_SET_CLOCK_RISK = (
+    "The date and time of the instrument change. They are stamped on screenshots "
+    "and files saved on the instrument, and the previous setting is not kept."
+)
+_UTC_OFFSET_RE = re.compile(r"([+-])(\d{2}):(\d{2})")
+
 _RESTORE_SETUP_NOTE = (
     "The setup was restored. Settings have been replaced; read them back with "
     "get_state before relying on them."
@@ -164,6 +173,8 @@ class ControlService:
         # 取り込み完了待ち(wait_s)のポーリング間に眠る関数。サーバーは機器ロックを
         # 眠る間だけ手放す版を渡す(待機中に stop / force_trigger を割り込ませるため)
         self._sleep = sleep
+        # ホストの現在時刻(タイムゾーンつき)。テストで差し替える
+        self._now: Callable[[], datetime] = lambda: datetime.now().astimezone()
         # 取り込み操作(run / stop / single / force_trigger / autoset)の通し番号。
         # 待機中にロックを手放している間に別の操作が入ったかを見分ける
         self._acquisition_epoch = 0
@@ -1429,6 +1440,78 @@ class ControlService:
             record.after({"timebase": timebase})
         return {"result": "ok", "note": _RESTORE_SETUP_NOTE, "timebase": timebase}
 
+    def set_device_clock(
+        self,
+        driver: ScopeDriver,
+        generation: int,
+        *,
+        time: str | None = None,
+        utc_offset: str | None = None,
+        confirm_token: str | None = None,
+    ) -> dict:
+        """機器の時計を合わせる(RESTRICTED_WRITE。issue #10)。承認を要求する。
+
+        機器の時計はタイムゾーンを持たない壁時計。`time` を渡せばその時刻、
+        `utc_offset`(`+09:00` 形式)を渡せば UTC の今にその時差を足した時刻にする。
+        どちらも省略すると、**機器の今のタイムゾーンを保ったまま**ホストの時計に
+        合わせる(今のずれを15分単位に丸めて時差とみなす。時差に見えなければ指定を
+        求める)。検証と推定は承認より前に済ませ、承認前は1コマンドも書かない。
+        """
+        from .clock import _timezone_hint  # 時差の推定は時刻の確認と同じ規則で行う
+
+        driver.check_clock_writable()
+        if time is not None and utc_offset is not None:
+            raise _invalid("pass either time or utc_offset, not both", {"time": time, "utc_offset": utc_offset})
+        target: datetime | None = None
+        offset: timedelta | None = None
+        if time is not None:
+            try:
+                target = datetime.fromisoformat(time)
+            except (TypeError, ValueError):
+                target = None
+            if target is None or target.tzinfo is not None or not 1900 <= target.year <= 2100:
+                raise _invalid(
+                    f"time must be a wall-clock time like 2026-01-31T12:00:00 (no timezone, "
+                    f"years 1900-2100): {time!r}",
+                    {"time": time},
+                )
+        elif utc_offset is not None:
+            offset = _parse_utc_offset(utc_offset)
+        else:
+            device = driver.get_device_time()
+            host = self._now()
+            skew = (device - host.replace(tzinfo=None)).total_seconds() if device else 0.0
+            hint = _timezone_hint(skew)
+            host_offset = host.utcoffset() or timedelta(0)
+            if hint is not None:
+                offset = host_offset + _parse_utc_offset(hint[0])
+            elif abs(skew) <= 120.0:
+                offset = host_offset  # 時差なし(ホストと同じタイムゾーン)
+            else:
+                raise _invalid(
+                    f"the instrument clock is {skew:+.0f} s off the host and that does not "
+                    "look like a timezone difference; pass utc_offset (e.g. \"+09:00\") or time",
+                    {"time_skew_s": round(skew, 1)},
+                )
+        offset_text = None if offset is None else _format_utc_offset(offset)
+        self._require_confirmation(
+            "set_device_clock",
+            {"time": time, "utc_offset": offset_text},
+            generation,
+            confirm_token,
+            description=_SET_CLOCK_DESCRIPTION,
+            risk=_SET_CLOCK_RISK,
+        )
+        if target is None:
+            # 承認後に計算する(承認を待つ間に時刻が進むため)
+            target = (self._now().astimezone(timezone.utc) + offset).replace(tzinfo=None)
+        target = target.replace(microsecond=0)
+        with self._audited("set_device_clock", {"time": target.isoformat(), "utc_offset": offset_text}) as record:
+            record.before({"device_time": str(driver.get_device_time())})
+            written = driver.set_device_time(target)
+            record.after({"device_time": written.isoformat()})
+        return {"result": "ok", "device_time": written.isoformat(), "utc_offset": offset_text}
+
     # -- 承認(Requirements.md 6.2)---------------------------------------
 
     def _require_confirmation(
@@ -1472,3 +1555,22 @@ class ControlService:
     def _audited(self, tool: str, requested: dict) -> AuditScope:
         """Before / Action / After を1行の監査記録にまとめるコンテキスト。"""
         return AuditScope(self._audit, tool, requested)
+
+
+def _parse_utc_offset(text: str) -> timedelta:
+    """`+09:00` 形式の時差(−12:00〜+14:00)。"""
+    match = _UTC_OFFSET_RE.fullmatch(str(text).strip())
+    if match is None:
+        raise _invalid(f"utc_offset must look like +09:00 or -05:30: {text!r}", {"utc_offset": text})
+    sign, hours, minutes = match.groups()
+    value = timedelta(hours=int(hours), minutes=int(minutes)) * (1 if sign == "+" else -1)
+    if int(minutes) >= 60 or not timedelta(hours=-12) <= value <= timedelta(hours=14):
+        raise _invalid(f"utc_offset must be between -12:00 and +14:00: {text!r}", {"utc_offset": text})
+    return value
+
+
+def _format_utc_offset(value: timedelta) -> str:
+    minutes = int(value.total_seconds() // 60)
+    sign = "+" if minutes >= 0 else "-"
+    return f"{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
+

@@ -1178,6 +1178,27 @@ class ScopeDriver:
             manufacturer=parts[0], model=parts[1], serial=parts[2], firmware=parts[3]
         )
 
+    def check_clock_writable(self) -> None:
+        """時刻の書き込み(`:SYSTem:DATE` / `:TIME`)を宣言している機種か。送信はしない。"""
+        self._require("system_clock_write", "setting the instrument clock")
+
+    def set_device_time(self, value: datetime) -> datetime:
+        """機器の時計を `value`(タイムゾーンなしの壁時計)にする(issue #10)。
+
+        ガイド3.24.4-5: 年 1900〜2100。DATE → TIME の順に書き、読み戻した時刻を返す。
+        """
+        self.check_clock_writable()
+        if value.tzinfo is not None or not 1900 <= value.year <= 2100:
+            raise _invalid(
+                f"the time must be a wall-clock time in 1900-2100 without a timezone: {value!r}",
+                {"time": str(value)},
+            )
+        self.session.write_checked(f":SYSTem:DATE {value.year},{value.month},{value.day}")
+        self.session.write_checked(f":SYSTem:TIME {value.hour},{value.minute},{value.second}")
+        written = self.get_device_time()
+        assert written is not None  # system_clock_write は system_clock を前提にする
+        return written
+
     def get_device_time(self) -> datetime | None:
         """機器の時計(タイムゾーンを持たない)。未宣言の機種では1クエリも送らず None。
 

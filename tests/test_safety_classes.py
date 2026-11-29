@@ -50,6 +50,7 @@ EXPECTED = {
 
     "save_setup": "READ_ONLY",
     "restore_setup": "RESTRICTED_WRITE",
+    "set_device_clock": "RESTRICTED_WRITE",
     "autoset": "RESTRICTED_WRITE",
     "configure_decode": "SAFE_WRITE",
     "get_decode_result": "READ_ONLY",
@@ -125,4 +126,4 @@ def test_dangerous_and_restricted_sets() -> None:
         for tool, cls in TOOL_CLASSES.items()
         if cls in (OperationClass.RESTRICTED_WRITE, OperationClass.DANGEROUS_WRITE)
     }
-    assert needs_confirm == {"autoset", "enable_afg", "raw_scpi", "restore_setup"}
+    assert needs_confirm == {"autoset", "enable_afg", "raw_scpi", "set_device_clock", "restore_setup"}

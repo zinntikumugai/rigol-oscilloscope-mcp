@@ -1829,6 +1829,31 @@ def create_server(
         )
 
     @_register
+    def set_device_clock(
+        time: str | None = None,
+        utc_offset: str | None = None,
+        confirm_token: str | None = None,
+    ) -> dict:
+        """Set the instrument's date and time (it has no timezone; it keeps a
+        wall-clock time). By default it is synced to the host clock while keeping
+        the instrument's current timezone (inferred from the present offset; check
+        get_capabilities clock first). Pass utc_offset ("+09:00") to set that
+        timezone, or time ("2026-01-31T12:00:00") to set an exact wall-clock time.
+
+        This changes a global setting, so it needs the confirmation flow: the
+        first call does not execute and returns a confirm_token, so ask the human
+        user whether to proceed and then call again with the same arguments plus
+        that confirm_token.
+        """
+        return control.set_device_clock(
+            manager.require_scope(),
+            manager.generation,
+            time=time,
+            utc_offset=utc_offset,
+            confirm_token=confirm_token,
+        )
+
+    @_register
     def autoset(confirm_token: str | None = None) -> dict:
         """Run Auto Setup (autoscale).
 

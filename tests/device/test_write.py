@@ -31,6 +31,7 @@ import os
 import re
 import time
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -3515,4 +3516,38 @@ def test_trigger_coupling_and_noise_reject_round_trip(
 
     assert result["trigger"]["coupling"] == coupling
     assert result["trigger"]["noise_reject"] is (not trigger_before["noise_reject"])
+
+
+# 機器の時刻の設定(issue #10)
+# --------------------------------------------------------------------------
+
+#: 時刻を書き換える検証の追加ゲート。**元の(ずれた)時刻には戻さない**(戻す意味が
+#: 無く、正確に戻す手段も無い)ので、人が許可したときだけ流す
+CLOCK_SET_ENV = "RIGOL_TEST_ALLOW_CLOCK_SET"
+
+
+@pytest.mark.skipif(
+    os.environ.get(CLOCK_SET_ENV) != "1",
+    reason=f"{CLOCK_SET_ENV}=1 が未設定(機器の時刻を書き換える。元のずれた時刻には戻さない)",
+)
+def test_set_device_clock_syncs_to_the_host(
+    control: ControlService, driver: ScopeDriver, generation: int
+) -> None:
+    """既定(機器のタイムゾーンを保ったままホストに合わせる)で合わせ、ずれが
+    時差を除いて2秒以内になること。"""
+    from rigol_oscilloscope_mcp.service.clock import clock_check
+
+    before = clock_check(driver)
+    _report(f"[clock] before={before}")
+    with pytest.raises(ScopeError) as excinfo:
+        control.set_device_clock(driver, generation)
+    token = excinfo.value.detail["confirm_token"]
+
+    result = control.set_device_clock(driver, generation, confirm_token=token)
+    after = clock_check(driver)
+    _report(f"[clock] result={result} after={after}")
+
+    offset_s = int(result["utc_offset"][:3]) * 3600 + int(result["utc_offset"][0] + result["utc_offset"][4:]) * 60
+    host_offset_s = datetime.now().astimezone().utcoffset().total_seconds()
+    assert abs(after["time_skew_s"] - (offset_s - host_offset_s)) <= 2.0
     assert driver.session.drain_error_queue() == []
