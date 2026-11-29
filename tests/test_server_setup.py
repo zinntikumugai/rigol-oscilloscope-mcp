@@ -139,3 +139,18 @@ def test_logic_analyzer_tools_round_trip(server, scope: FakeScope) -> None:
     assert state["enabled"] is True
     assert state["channels"]["D0"]["enabled"] is True
     assert state["channels"]["D8"]["enabled"] is False
+
+
+def test_recording_tools_round_trip(server, scope: FakeScope) -> None:
+    """録画・再生の Tool(issue #97)。設定 → 録画 → フレームを選ぶ。"""
+    connected(server)
+
+    data(server, "configure_recording", {"enabled": True, "frames": 5, "interval_s": 0.1})
+    recorded = data(server, "record", {"action": "start", "wait_s": 2.0})
+    selected = data(server, "select_recorded_frame", {"frame": 3})
+    state = data(server, "get_recording")
+
+    assert recorded["completed"] is True
+    assert selected["frame"] == 3
+    assert state["recorded_frames"] == 5
+    assert state["current_frame"] == 3

@@ -1686,6 +1686,53 @@ def create_server(
         )
 
     @_register
+    def configure_recording(
+        enabled: bool | None = None,
+        frames: int | str | None = None,
+        interval_s: float | None = None,
+    ) -> dict:
+        """Set up waveform recording (the scope keeps a history of captured frames
+        that can be read back later). Omitted items are left unchanged. frames is
+        how many triggered frames to keep (1 up to max_frames from get_recording,
+        which depends on the memory depth) or "max"; interval_s is the gap between
+        frames (10e-9 to 1 s). Turning recording on again discards the frames
+        recorded before. Then call record(action="start").
+        """
+        return control.configure_recording(
+            manager.require_scope(), enabled=enabled, frames=frames, interval_s=interval_s
+        )
+
+    @_register
+    def record(action: str, wait_s: float | None = None) -> dict:
+        """Start or stop waveform recording (action "start" or "stop"). Recording
+        must be enabled first (configure_recording). Pass wait_s to wait until all
+        frames are recorded; completed tells whether it finished. When recording
+        ends the acquisition stops; call run to resume live capture. Read a
+        recorded frame with select_recorded_frame, then capture_waveform or
+        analyze_waveform.
+        """
+        return control.record(manager.require_scope(), action, wait_s)
+
+    @_register
+    def get_recording() -> dict:
+        """Read the recording state: whether it is enabled or running, the frame
+        count and interval settings, max_frames (what fits in memory),
+        recorded_frames, and the selected frame with its time stamp in seconds
+        (relative to the first frame).
+        """
+        return manager.require_scope().get_recording()
+
+    @_register
+    def select_recorded_frame(frame: int) -> dict:
+        """Select a recorded frame (1 to recorded_frames). After this,
+        capture_waveform and analyze_waveform read that frame instead of the live
+        waveform, so you can look back at what happened earlier. Returns the frame
+        and its time stamp in seconds from the first frame. Call run to go back to
+        live capture.
+        """
+        return control.select_recorded_frame(manager.require_scope(), frame)
+
+    @_register
     def configure_logic_analyzer(
         enabled: bool | None = None,
         pods: dict | None = None,

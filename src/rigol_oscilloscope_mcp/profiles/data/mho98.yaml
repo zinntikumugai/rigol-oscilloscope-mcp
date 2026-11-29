@@ -38,6 +38,9 @@ capabilities:
   # ロジックアナライザの設定(:LA。ガイド3.13。issue #86)。実機で読み書きを確認済み。
   # デジタル波形のデータは :WAVeform で読めない(:WAVeform:SOURce D0 は -200)
   logic_analyzer: true
+  # 波形の録画・再生(:RECord。ガイド3.19。issue #97)。実機で確認: 録画したフレームを
+  # 選ぶと :WAVeform:DATA? がそのフレームを返す(V-1)
+  recording: true
   # 設定の一括保存・復元(:SYSTem:SETup。ガイド3.24.20。issue #72)。実機実測: 応答は
   # ガイドの言う ASCII ではなくバイナリ(約3KB)。先頭4バイトが9バイト目以降の
   # CRC32(LE)、次の4バイトが全体長−8(LE)。書き戻すと設定が戻る
@@ -126,6 +129,10 @@ dialect:
   # 80回中0回、待たないと I2S → EDGE で60回中7回、EDGE のソースが I2S のソースに
   # 上書きされた(`*OPC?` で待っても60回中3回)。余裕を見て 0.2秒
   trigger_mode_settle_s: 0.2
+  # :RECord:WREPlay:FCURrent を書いてから、そのフレームの時刻(:FCURrent:TIME?)が
+  # 更新されるまでの待ち(秒)。実機実測: 0.2秒以下では前のフレームの時刻、0.3秒で正しい
+  # (波形そのものは直後でも正しい)
+  record_frame_settle_s: 0.35
   trigger_types:
     edge: EDGE
     pulse: PULSe

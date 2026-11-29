@@ -579,6 +579,8 @@ Phase 3は**同梱スキルで実現した**(サーバー側Toolなし)。測定
 | `analyze_waveform` | READ_ONLY | 4 |
 | `capture_screenshot` | READ_ONLY | 1 |
 | `configure_logic_analyzer` | SAFE_WRITE | 中(#86) |
+| `configure_recording` / `record` / `select_recorded_frame` | SAFE_WRITE | 高(#97) |
+| `get_recording` | READ_ONLY | 高(#97) |
 | `get_logic_analyzer` | READ_ONLY | 中(#86) |
 | `configure_channel` | SAFE_WRITE(50ΩはRESTRICTED) | 2 |
 | `configure_timebase` | SAFE_WRITE | 2 |
@@ -617,7 +619,7 @@ Phase 3は**同梱スキルで実現した**(サーバー側Toolなし)。測定
 | `configure_acquisition` | SAFE_WRITE | M6 |
 | `raw_scpi` | DANGEROUS_WRITE | 開発用 |
 
-登録Tool数は52(Phase 1: 12 + Phase 2: 7 + Phase 4: 9 + Phase M1: 2 + Phase M2: 6 + Phase M3: 2 + Phase M4: 2 + Phase M6: 2 + Phase M7: 4 + 中優先(#70-#72): 4 + ロジックアナライザ(#86): 2。`recommend_setup` / `raw_scpi` は未登録)。Phase M1(MATH演算)の詳細は**11章**、Phase M2(カーソル・計測器・ヒストグラム)は**12章**、Phase M3(リファレンス波形)は**13章**、Phase M4(測定の前提設定と統計)は**14章**、Phase M5(トリガ種別)は**15章**、Phase M6(取得モード)は**16章**(`force_trigger` は4章)、Phase M7(イベント検索)は**17章**、Pass/Fail試験は**18章**にある(いずれも既存章番号の参照を壊さないため末尾に追加している)。
+登録Tool数は56(Phase 1: 12 + Phase 2: 7 + Phase 4: 9 + Phase M1: 2 + Phase M2: 6 + Phase M3: 2 + Phase M4: 2 + Phase M6: 2 + Phase M7: 4 + 中優先(#70-#72): 4 + ロジックアナライザ(#86): 2 + 録画・再生(#97): 4。`recommend_setup` / `raw_scpi` は未登録)。Phase M1(MATH演算)の詳細は**11章**、Phase M2(カーソル・計測器・ヒストグラム)は**12章**、Phase M3(リファレンス波形)は**13章**、Phase M4(測定の前提設定と統計)は**14章**、Phase M5(トリガ種別)は**15章**、Phase M6(取得モード)は**16章**(`force_trigger` は4章)、Phase M7(イベント検索)は**17章**、Pass/Fail試験は**18章**にある(いずれも既存章番号の参照を壊さないため末尾に追加している)。
 
 将来(Phase 4の残り): `:PERiod` / `:VOLTage:HIGH`/`:LOW`(恒久スキップ。`frequency_hz`/`amplitude_vpp`+`offset_v`で表現可能なため)、DHOファミリの `:SOURce`(番号なし・DGモジュール)対応。Logic Analyzer の設定は20章(issue #86)。
 
@@ -1261,4 +1263,32 @@ MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標
 
 - capability `logic_analyzer` と方言 `la_autosort` / `la_sizes`(mho98 のみ)。ch数は `digital_channels`
 - 実機所見は [verification/mho98-m6.md](verification/mho98-m6.md) §18
+
+---
+
+## 21. 波形の録画・再生(issue #97)
+
+機器はトリガごとのフレームを内部メモリに録画できる(ガイド3.19)。**録ったフレームを選ぶと `:WAVeform:DATA?` がそのフレームを返す**(実機で確認。V-1)ので、`capture_waveform` / `analyze_waveform` で過去のフレームを数値として調べられる。間欠的な異常を「録っておいて後から探す」使い方ができる。
+
+### `configure_recording` — SAFE_WRITE
+
+| 引数 | 説明 |
+|---|---|
+| `enabled` | 録画機能の有効化(`:RECord:WRECord:ENABle`)。**有効に戻すと、それまでに録ったフレームは消える**(実機実測。返却に `warning`) |
+| `frames` | 録るフレーム数。1〜`max_frames`(メモリ深さで決まる。10k点で 31744)か `"max"` |
+| `interval_s` | フレーム間隔 10ns〜1s。実測の間隔は設定より数%長い(0.1s → 約0.106s) |
+
+### `record` — SAFE_WRITE
+
+`action` が `"start"` で録画を始め、`"stop"` で止める。録画が無効なら送信前に `INVALID_PARAMETER`。`wait_s` を渡すと録り終えるまで待ち、`completed` / `interrupted` を返す(`force_trigger` と同じ)。**録り終えると取り込みは STOP になる**(`run` で再開)。
+
+### `get_recording` — READ_ONLY
+
+`enabled` / `recording` / `frames` / `interval_s` / `max_frames` / `recorded_frames` / `current_frame` / `current_time_s`(先頭フレームからの秒。録ったフレームが無ければ `null`)。
+
+### `select_recorded_frame` — SAFE_WRITE
+
+`frame`(1〜`recorded_frames`)を選ぶ。返却は `frame` / `time_s` / `recorded_frames`。以後の `capture_waveform` / `analyze_waveform` はそのフレームを読む。**フレームの時刻は選んでから約0.3秒たたないと更新されない**(実機実測。それより早く読むと前のフレームの時刻)ので、方言 `record_frame_settle_s`(mho98: 0.35秒)待ってから読む。波形そのものは直後でも正しい。
+
+- capability `recording`(mho98 のみ)。実機所見は [verification/mho98-m6.md](verification/mho98-m6.md) §23
 

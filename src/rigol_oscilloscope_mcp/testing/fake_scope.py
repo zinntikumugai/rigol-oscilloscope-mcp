@@ -1151,6 +1151,11 @@ class FakeScope:
         self.timebase_extras: dict = {k: d for k, _, _, d in _TIMEBASE_EXTRA_PROPS}
 
         self.autoset_options: dict = {k: d for k, _, _, d in _AUTOSET_OPTION_PROPS}
+        #: 波形の録画・再生(:RECord。issue #97)。値は実機の初期応答
+        self.recording: dict = {
+            "enabled": False, "frames": 1000, "interval": 1e-8, "prompt": True,
+            "recorded": 0, "current": 0,
+        }
         #: True のあいだ `:BUS<n>:DATA?` に応答せず -200 を積む(issue #92)
         self.bus_data_refused = False
         # ロジックアナライザ(:LA。issue #86)。ポッド・chの有効は「下地の状態」を
@@ -1314,6 +1319,7 @@ class FakeScope:
             rf":?{_mn('AUToset')}", _AUTOSET_OPTION_PROPS, self.autoset_options
         )
         entries += self._la_entries()
+        entries += self._recording_entries()
         timebase = rf":?{_mn('TIMebase')}:{_mn('MAIN')}"
         trigger = rf":?{_mn('TRIGger')}"
         edge = rf"{trigger}:{_mn('EDGE')}"
@@ -1684,6 +1690,73 @@ class FakeScope:
             )
         entries.append((rf"{math}:{_mn('FFT')}:{_mn('SEARch')}:RES\?", self._math_peaks))
         return entries
+
+    def _recording_entries(self) -> list[tuple[str, Callable]]:
+        """波形の録画・再生(ガイド3.19)。実機で確かめた挙動をなぞる。"""
+        rec = rf":?{_mn('RECord')}"
+        state = self.recording
+        max_frames = 31744  # メモリ深さ 10k のときの実機の値
+
+        def enable(token: str) -> None:
+            value = self._on_off(token)
+            if value and not state["enabled"]:
+                state.update(recorded=0, current=0)  # 有効に戻すと録ったフレームは消える
+            state["enabled"] = value
+
+        def operate(token: str) -> None:
+            if token.upper().startswith("RUN"):
+                if not state["enabled"]:
+                    self.error_queue.append(EXECUTE_ERROR)
+                    return
+                # フェイクは即座に録り終える(実機は録り終えると取り込みが STOP になる)
+                state.update(recorded=state["frames"], current=state["frames"])
+                self.acquisition = "STOP"
+
+        def frames(token: str) -> None:
+            value = self._int(token)
+            if not 1 <= value <= max_frames:
+                self.error_queue.append(OUT_OF_RANGE)
+                return
+            state["frames"] = value
+
+        def interval(token: str) -> None:
+            value = self._float(token)
+            if not 1e-8 <= value <= 1.0:
+                self.error_queue.append(OUT_OF_RANGE)
+                return
+            state["interval"] = value
+
+        def current(token: str) -> None:
+            value = self._int(token)
+            if not 1 <= value <= state["recorded"]:
+                self.error_queue.append(OUT_OF_RANGE)
+                return
+            state["current"] = value
+
+        def stamp() -> bytes:
+            # 実機の書式(`0.0000s` / `205.99ms` / `1.6474s`)。間隔は設定より約3%長い
+            if not state["current"]:
+                return b"0.0000s"
+            seconds = (state["current"] - 1) * state["interval"] * 1.03
+            return (f"{seconds * 1e3:.2f}ms" if 0 < seconds < 1 else f"{seconds:.4f}s").encode()
+
+        w, wr = f"{rec}:{_mn('WRECord')}", f"{rec}:{_mn('WREPlay')}"
+        return [
+            (rf"{w}:{_mn('ENABle')}\?", lambda m: b"1" if state["enabled"] else b"0"),
+            (rf"{w}:{_mn('ENABle')}\s+{_VALUE}", lambda m: enable(m.group(1))),
+            (rf"{w}:{_mn('OPERate')}\?", lambda m: b"STOP"),
+            (rf"{w}:{_mn('OPERate')}\s+{_VALUE}", lambda m: operate(m.group(1))),
+            (rf"{w}:{_mn('FRAMes')}:MAX", lambda m: state.update(frames=max_frames)),
+            (rf"{w}:{_mn('FRAMes')}\?", lambda m: str(state["frames"]).encode()),
+            (rf"{w}:{_mn('FRAMes')}\s+{_VALUE}", lambda m: frames(m.group(1))),
+            (rf"{w}:FMAX\?", lambda m: str(max_frames).encode()),
+            (rf"{w}:{_mn('FINTerval')}\?", lambda m: f"{state['interval']:.6E}".encode()),
+            (rf"{w}:{_mn('FINTerval')}\s+{_VALUE}", lambda m: interval(m.group(1))),
+            (rf"{wr}:FMAX\?", lambda m: str(state["recorded"]).encode()),
+            (rf"{wr}:{_mn('FCURrent')}:{_mn('TIME')}\?", lambda m: stamp()),
+            (rf"{wr}:{_mn('FCURrent')}\?", lambda m: str(state["current"]).encode()),
+            (rf"{wr}:{_mn('FCURrent')}\s+{_VALUE}", lambda m: current(m.group(1))),
+        ]
 
     def _la_entries(self) -> list[tuple[str, Callable]]:
         """ロジックアナライザ(ガイド3.13)。実機で確かめた連動をなぞる。"""

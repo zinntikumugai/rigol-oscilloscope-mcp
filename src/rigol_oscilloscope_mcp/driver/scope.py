@@ -44,6 +44,7 @@ from .parsers import (
     from_scpi_sweep,
     parse_bool,
     parse_coupling,
+    parse_eng_number,
     parse_fft_peaks,
     parse_histogram_result,
     parse_measure_histogram,
@@ -1209,6 +1210,125 @@ class ScopeDriver:
         return {
             key: parse_bool(self.session.query(f":AUToset{path}?"))
             for key, path, _ in _AUTOSET_OPTION_ITEMS
+        }
+
+    # -- 波形の録画・再生(issue #97)----------------------------------------
+
+    def get_recording(self) -> dict:
+        """録画・再生の状態を読む(書き込みは無い)。"""
+        self._require("recording", "waveform recording")
+        query = self.session.query
+        recorded = int(parse_nr3(query(":RECord:WREPlay:FMAX?")))
+        current = int(parse_nr3(query(":RECord:WREPlay:FCURrent?")))
+        stamp = query(":RECord:WREPlay:FCURrent:TIME?").strip()
+        has_frame = recorded > 0 and current >= 1
+        return {
+            "enabled": parse_bool(query(":RECord:WRECord:ENABle?")),
+            "recording": self.recording_active(),
+            "frames": int(parse_nr3(query(":RECord:WRECord:FRAMes?"))),
+            "interval_s": parse_nr3(query(":RECord:WRECord:FINTerval?")),
+            "max_frames": int(parse_nr3(query(":RECord:WRECord:FMAX?"))),
+            "recorded_frames": recorded,
+            "current_frame": current if has_frame else None,
+            "current_time_s": parse_eng_number(stamp) if has_frame else None,
+        }
+
+    def recording_active(self) -> bool:
+        """録画中か(`:RECord:WRECord:OPERate?` が RUN)。"""
+        return self.session.query(":RECord:WRECord:OPERate?").strip().upper() == "RUN"
+
+    def configure_recording(
+        self,
+        *,
+        enabled: bool | None = None,
+        frames: int | str | None = None,
+        interval_s: float | None = None,
+    ) -> dict:
+        """録画の設定。**有効に戻すと録ったフレームは消える**(実機実測)。
+
+        `frames` は 1〜録画できる最大フレーム数(メモリ深さで決まる)か `"max"`。
+        `interval_s` はフレーム間隔(10ns〜1s。ガイド3.19.9)。検証を全て済ませてから
+        有効化 → フレーム数 → 間隔の順に送る。
+        """
+        self._require("recording", "waveform recording")
+        if enabled is not None and not isinstance(enabled, bool):
+            raise _invalid(f"enabled must be true or false: {enabled!r}", {"enabled": enabled})
+        frames_command: str | None = None
+        if frames is not None:
+            if frames == "max":
+                frames_command = ":RECord:WRECord:FRAMes:MAX"
+            else:
+                limit = int(parse_nr3(self.session.query(":RECord:WRECord:FMAX?")))
+                if isinstance(frames, bool) or not isinstance(frames, int) or not 1 <= frames <= limit:
+                    raise _invalid(
+                        f"frames must be 1-{limit} (set by the memory depth) or \"max\": {frames!r}",
+                        {"frames": frames, "max": limit},
+                    )
+        interval = (
+            None if interval_s is None else _float_in_range(interval_s, "interval_s", 1e-8, 1.0)
+        )
+        applied: dict[str, object] = {}
+        if enabled is not None:
+            applied["enabled"] = parse_bool(
+                self.session.set_and_verify(
+                    f":RECord:WRECord:ENABle {'ON' if enabled else 'OFF'}", ":RECord:WRECord:ENABle?"
+                )
+            )
+        if frames is not None:
+            if frames_command is not None:
+                self.session.write_checked(frames_command)
+                response = self.session.query(":RECord:WRECord:FRAMes?")
+            else:
+                response = self.session.set_and_verify(
+                    f":RECord:WRECord:FRAMes {frames}", ":RECord:WRECord:FRAMes?"
+                )
+            applied["frames"] = int(parse_nr3(response))
+        if interval is not None:
+            applied["interval_s"] = parse_nr3(
+                self.session.set_and_verify(
+                    f":RECord:WRECord:FINTerval {interval}", ":RECord:WRECord:FINTerval?"
+                )
+            )
+        return applied
+
+    def start_recording(self) -> None:
+        """録画を始める。録画が無効なら送信前に INVALID_PARAMETER。
+
+        実機実測: 設定したフレーム数を録り終えると録画が止まり、取り込みも STOP になる。
+        """
+        self._require("recording", "waveform recording")
+        if not parse_bool(self.session.query(":RECord:WRECord:ENABle?")):
+            raise _invalid(
+                "recording is not enabled; call configure_recording(enabled=true) first",
+                {},
+            )
+        self.session.write_checked(":RECord:WRECord:OPERate RUN")
+
+    def stop_recording(self) -> None:
+        self._require("recording", "waveform recording")
+        self.session.write_checked(":RECord:WRECord:OPERate STOP")
+
+    def select_recorded_frame(self, frame: int) -> dict:
+        """再生するフレームを選ぶ。以後の `:WAVeform:DATA?` はそのフレームを返す(V-1)。
+
+        実機実測: フレームの時刻は書いてから約0.3秒たたないと更新されないので、
+        `record_frame_settle_s` 待ってから読む。
+        """
+        self._require("recording", "waveform recording")
+        recorded = int(parse_nr3(self.session.query(":RECord:WREPlay:FMAX?")))
+        if isinstance(frame, bool) or not isinstance(frame, int) or not 1 <= frame <= recorded:
+            raise _invalid(
+                f"frame must be 1-{recorded} (the recorded frames): {frame!r}"
+                if recorded
+                else "no frames have been recorded; call record(action=\"start\") first",
+                {"frame": frame, "recorded_frames": recorded},
+            )
+        self.session.write_checked(f":RECord:WREPlay:FCURrent {frame}")
+        self._settle(float(self.profile.dialect.get("record_frame_settle_s") or 0.0))
+        return {
+            "frame": int(parse_nr3(self.session.query(":RECord:WREPlay:FCURrent?"))),
+            "time_s": parse_eng_number(self.session.query(":RECord:WREPlay:FCURrent:TIME?").strip()),
+            "recorded_frames": recorded,
         }
 
     # -- ロジックアナライザ(issue #86)----------------------------------------
