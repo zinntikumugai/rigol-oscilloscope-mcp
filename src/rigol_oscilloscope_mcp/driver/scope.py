@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+import time
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -2444,11 +2445,25 @@ class ScopeDriver:
 
         applied: dict[str, object] = {}
         if mode_command is not None:
+            settle_s = float(self.profile.dialect.get("trigger_mode_settle_s") or 0.0)
+            # 実際に切り替わるときだけ待つ(同じ種別の指定は切り替えが起きない)
+            previous = self._trigger_type() if settle_s > 0 else None
             self.session.write_checked(mode_command)
             applied["type"] = type
+            # 実機実測: 種別の切り替えは `*OPC?` の後も機器内で続き、直後(0.1秒
+            # 以内)に書いた配下の値が前の種別のソースで上書きされることがある
+            # (I2S → EDGE で EDGE のソースが I2S の WS ソースになった。60回中7回)。
+            # 種別だけの切り替えでも、直後の読み取りや続く呼び出しのために待つ
+            if previous != type:
+                self._settle(settle_s)
         for key, set_cmd, query, from_scpi in plan + common:
             applied[key] = from_scpi(self.session.set_and_verify(set_cmd, query))
         return applied
+
+    def _settle(self, seconds: float) -> None:
+        """機器内の切り替えが終わるのを待つ(テストでは差し替える)。"""
+        if seconds > 0:
+            time.sleep(seconds)
 
     def get_trigger_position(self) -> float | None:
         """取得メモリ内のトリガ発生位置(ガイド3.27.7。読み取り専用)。"""
@@ -2957,8 +2972,11 @@ class ScopeDriver:
             raise ScopeError(
                 ErrorCode.SCPI_ERROR,
                 f"the instrument did not return the event table ({', '.join(errors) or 'no error reported'}). "
-                "Observed with UART decode at 200 us/div and slower; a faster timebase "
-                "(e.g. 50 us/div) or reading again may help",
+                "Observed with UART decode: whether it answers depends on the baud rate "
+                "and the timebase together (almost always the same for the same pair), "
+                "so reading again rarely helps; try other timebases (at 115200 baud "
+                "180 us/div worked where 200 us/div did not; at 9600 baud only 2 ms/div "
+                "of those tried worked)",
                 {"command": command, "errors": errors},
             )
         # 値が返ってもエラーが積まれることがある(mho98-unlicensed.md 4章)
