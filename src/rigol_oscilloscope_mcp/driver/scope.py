@@ -2447,11 +2447,11 @@ class ScopeDriver:
         if mode_command is not None:
             self.session.write_checked(mode_command)
             applied["type"] = type
-            if plan:
-                # 実機実測: 種別の切り替えは `*OPC?` の後も機器内で続き、直後(0.1秒
-                # 以内)に書いた配下の値が前の種別のソースで上書きされることがある
-                # (I2S → EDGE で EDGE のソースが I2S の WS ソースになった。60回中7回)
-                self._settle(float(self.profile.dialect.get("trigger_mode_settle_s", 0.0)))
+            # 実機実測: 種別の切り替えは `*OPC?` の後も機器内で続き、直後(0.1秒
+            # 以内)に書いた配下の値が前の種別のソースで上書きされることがある
+            # (I2S → EDGE で EDGE のソースが I2S の WS ソースになった。60回中7回)。
+            # 種別だけの切り替えでも、直後の読み取りや続く呼び出しのために待つ
+            self._settle(float(self.profile.dialect.get("trigger_mode_settle_s") or 0.0))
         for key, set_cmd, query, from_scpi in plan + common:
             applied[key] = from_scpi(self.session.set_and_verify(set_cmd, query))
         return applied
@@ -2969,9 +2969,10 @@ class ScopeDriver:
                 ErrorCode.SCPI_ERROR,
                 f"the instrument did not return the event table ({', '.join(errors) or 'no error reported'}). "
                 "Observed with UART decode: whether it answers depends on the baud rate "
-                "and the timebase together (always the same for the same pair), so "
-                "reading again does not help but a slightly different timebase usually "
-                "does (e.g. 180 us/div instead of 200 us/div at 115200 baud)",
+                "and the timebase together (almost always the same for the same pair), "
+                "so reading again rarely helps; try other timebases (at 115200 baud "
+                "180 us/div worked where 200 us/div did not; at 9600 baud only 2 ms/div "
+                "of those tried worked)",
                 {"command": command, "errors": errors},
             )
         # 値が返ってもエラーが積まれることがある(mho98-unlicensed.md 4章)

@@ -5619,6 +5619,16 @@ def test_trigger_without_a_type_change_does_not_wait(
     monkeypatch.setattr(ScopeDriver, "_settle", lambda self, s: waits.append(s))
 
     driver.configure_trigger(source="CH2")
-    driver.configure_trigger(type="edge")
 
     assert waits == []
+
+
+def test_trigger_type_only_change_also_waits(driver: ScopeDriver, monkeypatch) -> None:
+    """種別だけの切り替えでも待つ(直後の読み取りや続く呼び出しが切り替え途中に
+    当たらないように。セルフレビュー)。"""
+    waits: list[float] = []
+    monkeypatch.setattr(ScopeDriver, "_settle", lambda self, s: waits.append(s))
+
+    driver.configure_trigger(type="edge")
+
+    assert len(waits) == 1
