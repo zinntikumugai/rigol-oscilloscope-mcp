@@ -1966,6 +1966,29 @@ class FakeScope:
         """
         trigger = rf":?{_mn('TRIGger')}"
         entries: list[tuple[str, Callable]] = []
+        # ビデオ: 範囲外の行番号や規格の変更は、黙って規格の上限へ丸める(実機実測)
+        video = self.trigger_subtrees["VIDeo"]
+
+        def video_limit() -> int:
+            standard = str(video["standard"])
+            if standard.startswith("1080"):
+                return 1125
+            if standard.startswith("720"):
+                return 750
+            return 625 if standard in ("PALS", "576P") else 525
+
+        def video_line(token: str) -> None:
+            video["line"] = max(1, min(self._int(token), video_limit()))
+
+        def video_standard(token: str) -> None:
+            video["standard"] = self._enum(token, _TRIGGER_SUBTREE_PROPS["VIDeo"][4][2])
+            video["line"] = min(int(video["line"]), video_limit())
+
+        video_head = rf"{trigger}:{_mn('VIDeo')}"
+        entries += [
+            (rf"{video_head}:{_mn('LINE')}\s+{_VALUE}", lambda m: video_line(m.group(1))),
+            (rf"{video_head}:{_mn('STANdard')}\s+{_VALUE}", lambda m: video_standard(m.group(1))),
+        ]
         for name, props in _TRIGGER_SUBTREE_PROPS.items():
             head = rf"{trigger}:{_mn(name)}"
             entries += self._prop_entries(head, props, self.trigger_subtrees[name])

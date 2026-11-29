@@ -5753,3 +5753,24 @@ def test_video_line_is_checked_against_the_standard(
 
     assert excinfo.value.code == ErrorCode.INVALID_PARAMETER
     assert [c for c in scope.command_log if "?" not in c] == []
+
+
+def test_video_line_limit_follows_the_standard(driver: ScopeDriver, scope: FakeScope) -> None:
+    """規格の名前は大小を問わない。PAL/SECAM なら 600 行も通る(NTSC の 525 で切らない)。"""
+    applied = driver.configure_trigger(type="video", settings={"standard": "PAL_SECAM", "line": 600})
+    assert applied["line"] == 600
+
+    driver.configure_trigger(type="video", settings={"standard": "pal_secam"})
+    assert driver.configure_trigger(settings={"line": 610})["line"] == 610
+
+
+def test_changing_only_the_video_standard_reports_the_clamped_line(
+    driver: ScopeDriver, scope: FakeScope
+) -> None:
+    """**実機実測**: 規格を変えると行番号は新しい規格の上限へ黙って丸められる。返却に載せる。"""
+    driver.configure_trigger(type="video", settings={"standard": "1080i60", "line": 1100})
+
+    applied = driver.configure_trigger(settings={"standard": "ntsc"})
+
+    assert applied["line"] == 525
+

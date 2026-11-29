@@ -337,8 +337,9 @@ _TRIGGER_RUNT_ITEMS: tuple[tuple[str, str, object], ...] = (
     ("level_b_v", ":BLEVel", "number"),
 )
 #: ビデオ(ガイド3.27.11。issue #100)。ソースはアナログchのみ。**行番号の範囲は規格で
-#: 決まる**(PAL/SECAM 1-625、NTSC 1-525、1080系 1-1125 …)ので規格を先に送る。範囲外は
-#: 機器が拒否する(ホストは 1-1125 だけ見る)
+#: 決まる**(PAL/SECAM 1-625、NTSC 1-525、1080系 1-1125 …)ので規格を先に送る。実機実測:
+#: 範囲外は**エラーにならず黙って上限へ丸められる**ので、規格の範囲はホストで確かめる
+#: (`configure_trigger`)
 _TRIGGER_VIDEO_ITEMS: tuple[tuple[str, str, object], ...] = (
     ("source", ":SOURce", "achannel"),
     ("polarity", ":POLarity", ("enum", "trigger_polarities", "the video polarity")),
@@ -347,6 +348,8 @@ _TRIGGER_VIDEO_ITEMS: tuple[tuple[str, str, object], ...] = (
     ("line", ":LINE", ("int", 1, 1125)),
     ("level_v", ":LEVel", "number"),
 )
+
+
 def _video_lines(standard: str) -> int:
     """ビデオ規格の行数(ガイド3.27.11.4)。"""
     if standard.startswith("1080"):
@@ -2607,7 +2610,8 @@ class ScopeDriver:
             if standard is None:
                 _, from_standard = self._afg_enum("trigger_video_standards", "the video standard")
                 standard = from_standard(self.session.query(f"{prefix}:STANdard?"))
-            limit = _video_lines(str(standard))
+            standard = str(standard).strip().lower()  # 変換器と同じく大小・空白を問わない
+            limit = _video_lines(standard)
             if not 1 <= int(merged["line"]) <= limit:
                 raise _invalid(
                     f"line must be 1-{limit} for the {standard} standard: {merged['line']!r}",
@@ -2640,6 +2644,10 @@ class ScopeDriver:
                 self._settle(settle_s)
         for key, set_cmd, query, from_scpi in plan + common:
             applied[key] = from_scpi(self.session.set_and_verify(set_cmd, query))
+        if subtree_name == "video" and "standard" in applied and "line" not in applied:
+            # 規格を変えると行番号は新しい規格の上限へ黙って丸められる(実機実測)。
+            # 変わったかもしれない値を返す(requested / applied の両方を返す原則)
+            applied["line"] = int(parse_nr3(self.session.query(f"{prefix}:LINE?")))
         return applied
 
     def _settle(self, seconds: float) -> None:
