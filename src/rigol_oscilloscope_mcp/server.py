@@ -1746,17 +1746,31 @@ def create_server(
         enabled: bool | None = None,
         frames: int | str | None = None,
         interval_s: float | None = None,
+        completion_beep: bool | None = None,
     ) -> dict:
         """Set up waveform recording (the scope keeps a history of captured frames
         that can be read back later). Omitted items are left unchanged. frames is
         how many triggered frames to keep (1 up to max_frames from get_recording,
         which depends on the memory depth) or "max"; interval_s is the gap between
         frames (10e-9 to 1 s). Turning recording on again discards the frames
-        recorded before. Then call record(action="start").
+        recorded before. completion_beep turns the beep at the end of a recording
+        on or off. Then call record(action="start").
         """
         return control.configure_recording(
-            manager.require_scope(), enabled=enabled, frames=frames, interval_s=interval_s
+            manager.require_scope(),
+            enabled=enabled,
+            frames=frames,
+            interval_s=interval_s,
+            completion_beep=completion_beep,
         )
+
+    @_register
+    def configure_beeper(enabled: bool) -> dict:
+        """Turn the instrument's beeper (key and alert sounds) on or off. The beep
+        at the end of a recording is set separately with
+        configure_recording(completion_beep=...). The current state is in
+        get_capabilities (hardware.beeper)."""
+        return control.configure_beeper(manager.require_scope(), enabled)
 
     @_register
     def record(action: str, wait_s: float | None = None) -> dict:
@@ -1772,7 +1786,7 @@ def create_server(
     @_register
     def get_recording() -> dict:
         """Read the recording state: whether it is enabled or running, the frame
-        count and interval settings, max_frames (what fits in memory),
+        count and interval settings, completion_beep, max_frames (what fits in memory),
         recorded_frames, and the selected frame with its time stamp in seconds
         (relative to the first frame).
         """

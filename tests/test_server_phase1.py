@@ -201,6 +201,7 @@ def test_get_capabilities_reports_hardware_info(server) -> None:
             "overlay": True,
             "keep_coupling": False,
         },
+        "beeper": False,  # issue #104
     }
 
 

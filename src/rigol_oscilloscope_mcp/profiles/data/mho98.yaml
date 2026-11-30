@@ -46,6 +46,8 @@ capabilities:
   recording: true
   # 表示の設定(:DISPlay。ガイド3.9。issue #101)
   display_settings: true
+  # ブザー(:SYSTem:BEEPer。ガイド3.24.3。issue #104)
+  beeper: true
   # トリガのノイズ除去(:TRIGger:NREJect。ガイド3.27.6。issue #99)
   trigger_noise_reject: true
   # 設定の一括保存・復元(:SYSTem:SETup。ガイド3.24.20。issue #72)。実機実測: 応答は
