@@ -1741,6 +1741,7 @@ def create_server(
         colour grade, freeze)."""
         return manager.require_scope().get_display()
 
+    @_register
     def configure_bode_plot(
         sweep_type: str | None = None,
         input_channel: str | None = None,
