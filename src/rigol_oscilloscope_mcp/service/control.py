@@ -490,6 +490,34 @@ class ControlService:
             record.after(after)
         return {"requested": requested, "applied": applied, "changed": before != after}
 
+    def configure_display(
+        self,
+        driver: ScopeDriver,
+        *,
+        clear: bool = False,
+        **settings: object,
+    ) -> dict:
+        """表示の設定(SAFE_WRITE。issue #101)。未指定の項目は変更しない。
+
+        `clear=True` は設定の後に画面の波形を消す(残光を溜め直したいとき)。
+        """
+        requested = _specified(settings)
+        if not requested and not clear:
+            raise _invalid(
+                "No item to change was specified (specify a display setting or clear=true)",
+                {},
+            )
+        driver.check_display(**requested)  # 不正な値は機器を読む前に拒否する
+        with self._audited("configure_display", {**requested, "clear": clear}) as record:
+            before = driver.get_display()
+            record.before(before)
+            applied = driver.configure_display(**requested) if requested else {}
+            if clear:
+                driver.clear_display()
+            after = driver.get_display()
+            record.after(after)
+        return {"requested": requested, "applied": applied, "cleared": clear, "changed": before != after}
+
     def configure_recording(
         self,
         driver: ScopeDriver,

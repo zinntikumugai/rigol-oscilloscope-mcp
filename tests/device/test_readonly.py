@@ -804,3 +804,13 @@ def test_get_logic_analyzer_answers(driver: ScopeDriver) -> None:
     assert list(state["channels"]) == [f"D{n}" for n in range(16)]
     assert state["size"] in ("small", "medium", "large")
     assert driver.session.drain_error_queue() == []
+
+
+def test_get_display_answers(driver: ScopeDriver) -> None:
+    """表示の設定9項目が読めること(issue #101)。値は機器の状態次第。"""
+    state = driver.get_display()
+    _report(f"[display] {state}")
+
+    assert len(state) == 9
+    assert driver.session.drain_error_queue() == []
+

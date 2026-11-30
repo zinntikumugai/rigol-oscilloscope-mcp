@@ -3551,3 +3551,32 @@ def test_set_device_clock_syncs_to_the_host(
     host_offset_s = datetime.now().astimezone().utcoffset().total_seconds()
     assert abs(after["time_skew_s"] - (offset_s - host_offset_s)) <= 2.0
     assert driver.session.drain_error_queue() == []
+
+
+# --------------------------------------------------------------------------
+# 表示の設定(issue #101)
+# --------------------------------------------------------------------------
+
+
+def test_display_settings_round_trip(control: ControlService, driver: ScopeDriver) -> None:
+    before = driver.get_display()
+    _report(f"[display] before={before}")
+    changed = {
+        "persistence": "0.5" if before["persistence"] != "0.5" else "infinite",
+        "wave_brightness": 60 if before["wave_brightness"] != 60 else 70,
+        "grid": "half" if before["grid"] != "half" else "full",
+        "grid_brightness": 30 if before["grid_brightness"] != 30 else 40,
+        "cursor_brightness": 60 if before["cursor_brightness"] != 60 else 70,
+        "rulers": not before["rulers"],
+        "ruler_tracking": not before["ruler_tracking"],
+        "color_grade": not before["color_grade"],
+        "freeze": not before["freeze"],
+    }
+    try:
+        result = control.configure_display(driver, clear=True, **changed)
+        _report(f"[display] applied={result['applied']}")
+        assert result["applied"] == changed
+        assert driver.session.drain_error_queue() == []
+    finally:
+        driver.configure_display(**before)
+        assert driver.get_display() == before

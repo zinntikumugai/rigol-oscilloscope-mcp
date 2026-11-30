@@ -535,6 +535,19 @@ _AUTOSET_OPTION_PROPS: tuple[tuple[str, str, object, object], ...] = (
     ("keepcoup", "KEEPcoup", "bool", False),
 )
 
+#: 表示の設定(ガイド3.9。issue #101)
+_DISPLAY_PROPS: tuple[tuple[str, str, object, object], ...] = (
+    ("persistence", "GRADing:TIME", ("MIN", "0.1", "0.2", "0.5", "1", "2", "5", "10", "INFinite"), "MIN"),
+    ("wave_brightness", "WBRightness", ("int", 1, 100), 100),
+    ("grid", "GRID", ("FULL", "HALF", "NONE"), "FULL"),
+    ("grid_brightness", "GBRightness", ("int", 0, 100), 50),
+    ("cursor_brightness", "CBRightness", ("int", 0, 100), 80),
+    ("rulers", "RULers", "bool", True),
+    ("ruler_tracking", "MOVE", "bool", False),
+    ("color_grade", "COLor", "bool", False),
+    ("freeze", "WHOLd", "bool", False),
+)
+
 _TRIGGER_STATUS = {"RUN": "TD", "STOP": "STOP", "SINGLE": "WAIT"}
 
 # ---------------------------------------------------------------------------
@@ -1164,6 +1177,12 @@ class FakeScope:
         self.timebase_extras: dict = {k: d for k, _, _, d in _TIMEBASE_EXTRA_PROPS}
 
         self.autoset_options: dict = {k: d for k, _, _, d in _AUTOSET_OPTION_PROPS}
+        #: 表示の設定(:DISPlay。issue #101)。値はガイドの既定値(輝度は実機の初期応答)
+        self.display: dict = {
+            "persistence": "MIN", "wave_brightness": 100, "grid": "FULL", "grid_brightness": 50,
+            "cursor_brightness": 80, "rulers": True, "ruler_tracking": False, "color_grade": False,
+            "freeze": False,
+        }
         #: 波形の録画・再生(:RECord。issue #97)。値は実機の初期応答
         self.recording: dict = {
             "enabled": False, "frames": 1000, "interval": 1e-8, "prompt": True,
@@ -1340,6 +1359,8 @@ class FakeScope:
         )
         entries += self._la_entries()
         entries += self._recording_entries()
+        entries += self._prop_entries(rf":?{_mn('DISPlay')}", _DISPLAY_PROPS, self.display)
+        entries.append((rf":?{_mn('DISPlay')}:{_mn('CLEar')}", lambda m: None))
         timebase = rf":?{_mn('TIMebase')}:{_mn('MAIN')}"
         trigger = rf":?{_mn('TRIGger')}"
         edge = rf"{trigger}:{_mn('EDGE')}"

@@ -261,6 +261,21 @@ LA_POD_WIDTH = 8
 #: 「unknown decoding type」の警告が出るので、そのとき足す
 _EVENT_TABLE_TOKENS = {"I2C": "IIC"}
 
+#: 表示の設定(ガイド3.9。issue #101)。`:TYPE`(VECTors のみ)は扱わない
+_DISPLAY_ITEMS: tuple[tuple[str, str, object], ...] = (
+    ("persistence", ":GRADing:TIME", ("enum", "display_persistence", "the persistence time")),
+    ("wave_brightness", ":WBRightness", ("int", 1, 100)),
+    ("grid", ":GRID", ("enum", "display_grids", "the display grid")),
+    ("grid_brightness", ":GBRightness", ("int", 0, 100)),
+    ("cursor_brightness", ":CBRightness", ("int", 0, 100)),
+    ("rulers", ":RULers", "bool"),
+    # 目盛り(ルーラー)を波形の座標に追従させる(3.9.10)
+    ("ruler_tracking", ":MOVE", "bool"),
+    ("color_grade", ":COLor", "bool"),
+    # 波形の一時停止(フリーズ。3.9.12)
+    ("freeze", ":WHOLd", "bool"),
+)
+
 #: 設定ファイル(:SYSTem:SETup)の上限サイズ。実機の設定は約3KB。これを大きく
 #: 超えるものは設定ファイルではないとみなして送らない
 SETUP_MAX_BYTES = 256 * 1024
@@ -1273,6 +1288,42 @@ class ScopeDriver:
             key: parse_bool(self.session.query(f":AUToset{path}?"))
             for key, path, _ in _AUTOSET_OPTION_ITEMS
         }
+
+    # -- 表示の設定(issue #101)----------------------------------------------
+
+    def get_display(self) -> dict:
+        """表示の設定を読む(書き込みは無い)。"""
+        self._require("display_settings", "the display settings")
+        result: dict[str, object] = {}
+        for key, path, kind in _DISPLAY_ITEMS:
+            _, from_scpi = self._converter(kind, 0)
+            result[key] = from_scpi(self.session.query(f":DISPlay{path}?"))
+        return result
+
+    def _display_plan(self, values: dict) -> list:
+        self._require("display_settings", "the display settings")
+        persistence = values.get("persistence")
+        if isinstance(persistence, (int, float)) and not isinstance(persistence, bool):
+            # 秒を数値で渡されても表のキー("0.5" / "10")に合わせる
+            values = {**values, "persistence": f"{persistence:g}"}
+        return self._command_plan(":DISPlay", 0, _DISPLAY_ITEMS, values)
+
+    def check_display(self, **values: object) -> None:
+        """表示の設定値を検証する(送信しない)。"""
+        self._display_plan(values)
+
+    def configure_display(self, **values: object) -> dict:
+        """表示の設定。指定された項目だけを送る(検証を全て済ませてから)。"""
+        plan = self._display_plan(values)
+        return {
+            key: from_scpi(self.session.set_and_verify(set_cmd, query))
+            for key, set_cmd, query, from_scpi in plan
+        }
+
+    def clear_display(self) -> None:
+        """画面の波形を消す(`:DISPlay:CLEar`)。RUN 中なら新しい波形がまた描かれる。"""
+        self._require("display_settings", "the display settings")
+        self.session.write_checked(":DISPlay:CLEar")
 
     # -- 波形の録画・再生(issue #97)----------------------------------------
 

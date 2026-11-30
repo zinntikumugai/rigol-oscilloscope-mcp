@@ -42,6 +42,8 @@ EXPECTED = {
     "configure_autoset": "SAFE_WRITE",
     "configure_logic_analyzer": "SAFE_WRITE",
     "get_logic_analyzer": "READ_ONLY",
+    "configure_display": "SAFE_WRITE",
+    "get_display": "READ_ONLY",
     "configure_recording": "SAFE_WRITE",
     "record": "SAFE_WRITE",
     "get_recording": "READ_ONLY",

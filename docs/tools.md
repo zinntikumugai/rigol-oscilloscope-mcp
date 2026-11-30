@@ -579,6 +579,8 @@ Phase 3は**同梱スキルで実現した**(サーバー側Toolなし)。測定
 | `analyze_waveform` | READ_ONLY | 4 |
 | `capture_screenshot` | READ_ONLY | 1 |
 | `configure_logic_analyzer` | SAFE_WRITE | 中(#86) |
+| `configure_display` | SAFE_WRITE | 低(#101) |
+| `get_display` | READ_ONLY | 低(#101) |
 | `configure_recording` / `record` / `select_recorded_frame` | SAFE_WRITE | 高(#97) |
 | `get_recording` | READ_ONLY | 高(#97) |
 | `get_logic_analyzer` | READ_ONLY | 中(#86) |
@@ -620,7 +622,7 @@ Phase 3は**同梱スキルで実現した**(サーバー側Toolなし)。測定
 | `configure_acquisition` | SAFE_WRITE | M6 |
 | `raw_scpi` | DANGEROUS_WRITE | 開発用 |
 
-登録Tool数は57(Phase 1: 12 + Phase 2: 7 + Phase 4: 9 + Phase M1: 2 + Phase M2: 6 + Phase M3: 2 + Phase M4: 2 + Phase M6: 2 + Phase M7: 4 + 中優先(#70-#72): 4 + ロジックアナライザ(#86): 2 + 録画・再生(#97): 4 + 時刻の設定(#10): 1。`recommend_setup` / `raw_scpi` は未登録)。Phase M1(MATH演算)の詳細は**11章**、Phase M2(カーソル・計測器・ヒストグラム)は**12章**、Phase M3(リファレンス波形)は**13章**、Phase M4(測定の前提設定と統計)は**14章**、Phase M5(トリガ種別)は**15章**、Phase M6(取得モード)は**16章**(`force_trigger` は4章)、Phase M7(イベント検索)は**17章**、Pass/Fail試験は**18章**にある(いずれも既存章番号の参照を壊さないため末尾に追加している)。
+登録Tool数は59(Phase 1: 12 + Phase 2: 7 + Phase 4: 9 + Phase M1: 2 + Phase M2: 6 + Phase M3: 2 + Phase M4: 2 + Phase M6: 2 + Phase M7: 4 + 中優先(#70-#72): 4 + ロジックアナライザ(#86): 2 + 録画・再生(#97): 4 + 時刻の設定(#10): 1 + 表示の設定(#101): 2。`recommend_setup` / `raw_scpi` は未登録)。Phase M1(MATH演算)の詳細は**11章**、Phase M2(カーソル・計測器・ヒストグラム)は**12章**、Phase M3(リファレンス波形)は**13章**、Phase M4(測定の前提設定と統計)は**14章**、Phase M5(トリガ種別)は**15章**、Phase M6(取得モード)は**16章**(`force_trigger` は4章)、Phase M7(イベント検索)は**17章**、Pass/Fail試験は**18章**にある(いずれも既存章番号の参照を壊さないため末尾に追加している)。
 
 将来(Phase 4の残り): `:PERiod` / `:VOLTage:HIGH`/`:LOW`(恒久スキップ。`frequency_hz`/`amplitude_vpp`+`offset_v`で表現可能なため)、DHOファミリの `:SOURce`(番号なし・DGモジュール)対応。Logic Analyzer の設定は20章(issue #86)。
 
@@ -1314,4 +1316,27 @@ MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標
 - 時差の推定: ずれを15分単位に丸めた分を機器とホストの**相対**の時差とみなし(7.5分未満なら時差なし = ただの時計のずれ)、ホストの時差を足して機器の時差にする。丸めの残りが2分を超える、または結果が −12:00〜+14:00 の外なら指定を求める
 - 時計の確認(ずれの検出)は `get_capabilities` / `capture_screenshot` の `clock`(issue #54)
 - capability `system_clock_write`(mho98 のみ)
+
+---
+
+## 23. 表示の設定(issue #101)
+
+### `configure_display` — SAFE_WRITE
+
+| 引数 | 説明 |
+|---|---|
+| `persistence` | 残光時間(`:DISPlay:GRADing:TIME`)。`min` / `0.1` / `0.2` / `0.5` / `1` / `2` / `5` / `10`(秒)/ `infinite`。`infinite` にすると一度描いた波形が残り続け、まれなグリッチも後で `capture_screenshot` に写る |
+| `wave_brightness` | 波形の輝度 1〜100 |
+| `grid` | `full`(目盛りと座標)/ `half`(座標だけ)/ `none` |
+| `grid_brightness` / `cursor_brightness` | グリッド / カーソルの輝度 0〜100 |
+| `rulers` / `ruler_tracking` | 目盛り(ルーラー)の表示 / 波形の座標への追従 |
+| `color_grade` | 出現頻度で色分けするカラーグレード表示 |
+| `freeze` | 波形の一時停止(`:WHOLd`) |
+| `clear` | true なら設定の後に画面の波形を消す(`:DISPlay:CLEar`。残光を溜め直すとき) |
+
+- 返却: `requested` / `applied`(読み戻し)/ `cleared` / `changed`。`:DISPlay:TYPE`(VECTors のみ)は扱わない
+
+### `get_display` — READ_ONLY
+
+上の9項目を返す。capability `display_settings`、方言 `display_persistence` / `display_grids`(mho98)
 
