@@ -275,3 +275,26 @@ def test_failed_stop_still_turns_the_bode_plot_off(
         driver.stop_bode_plot()
 
     assert ":BODeplot:ENABle OFF" in scope.command_log
+
+
+def test_failed_read_back_after_start_stops_the_sweep(
+    driver: ScopeDriver, control: ControlService, scope: FakeScope, monkeypatch
+) -> None:
+    """掃引を始めた後の読み戻しに失敗したら、止めて無効にしてから失敗を返す。"""
+    with pytest.raises(ScopeError) as excinfo:
+        control.run_bode_plot(driver, 1)
+    token = excinfo.value.detail["confirm_token"]
+    get_bode_plot = driver.get_bode_plot
+
+    def flaky() -> dict:
+        if scope.bode["running"]:
+            raise ScopeError(ErrorCode.SCPI_ERROR, "no response", {})
+        return get_bode_plot()
+
+    monkeypatch.setattr(driver, "get_bode_plot", flaky)
+
+    with pytest.raises(ScopeError):
+        control.run_bode_plot(driver, 1, confirm_token=token)
+
+    assert scope.bode["running"] is False
+    assert scope.bode["enabled"] is False

@@ -575,7 +575,15 @@ class ControlService:
         with self._audited("run_bode_plot", {}) as record:
             self._acquisition_epoch += 1  # 取り込みの設定も変わる
             driver.start_bode_plot()
-            state = driver.get_bode_plot()
+            try:
+                state = driver.get_bode_plot()
+            except ScopeError:
+                # 掃引が動いているか分からないまま失敗を返さない: 止めてから返す
+                try:
+                    driver.stop_bode_plot()
+                except ScopeError:
+                    pass  # 元の失敗を返す
+                raise
             record.after(state)
         return {"result": "ok", "bode_plot": state, "note": _BODE_RUN_NOTE}
 
