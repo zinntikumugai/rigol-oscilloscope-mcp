@@ -276,6 +276,19 @@ _DISPLAY_ITEMS: tuple[tuple[str, str, object], ...] = (
     ("freeze", ":WHOLd", "bool"),
 )
 
+#: ボード線図(ガイド3.5。issue #102)。振幅(`:VOLTage ALL,<amp>`)は引数つきなので別扱い
+_BODE_ITEMS: tuple[tuple[str, str, object], ...] = (
+    ("sweep_type", ":SWEeptype", ("enum", "bode_sweep_types", "the bode sweep type")),
+    ("input_channel", ":REF:IN", "achannel"),
+    ("output_channel", ":REF:OUT", "achannel"),
+    ("start_hz", ":STARt", ("frange", 10.0, 3.0e6)),
+    ("stop_hz", ":STOP", ("frange", 100.0, 3.0e7)),
+    ("points_per_decade", ":POINts", ("int", 10, 100)),
+    # ガイド3.5.10-11: 停止中でなければ切り替えられない(機器が拒否する)
+    ("gain_curve", ":GAINcurve:ENABle", "bool"),
+    ("phase_curve", ":PHASEcurve:ENABle", "bool"),
+)
+
 #: 設定ファイル(:SYSTem:SETup)の上限サイズ。実機の設定は約3KB。これを大きく
 #: 超えるものは設定ファイルではないとみなして送らない
 SETUP_MAX_BYTES = 256 * 1024
@@ -1339,6 +1352,121 @@ class ScopeDriver:
         self._require("beeper", "the beeper")
         token = _math_bool(enabled, "enabled")
         return parse_bool(self.session.set_and_verify(f":SYSTem:BEEPer {token}", ":SYSTem:BEEPer?"))
+
+    # -- ボード線図(issue #102)----------------------------------------------
+
+    def get_bode_plot(self) -> dict:
+        """ボード線図の設定と状態(書き込みは無い)。結果そのものは画面にしか出ない。"""
+        self._require("bode_plot", "the bode plot")
+        query = self.session.query
+        state: dict[str, object] = {
+            "enabled": parse_bool(query(":BODeplot:ENABle?")),
+            "running": parse_bool(query(":BODeplot:RUNStop?")),
+        }
+        for key, path, kind in _BODE_ITEMS:
+            _, from_scpi = self._converter(kind, 0)
+            state[key] = from_scpi(query(f":BODeplot{path}?"))
+        state["amplitude_v"] = parse_nr3(query(":BODeplot:VOLTage? ALL"))
+        return state
+
+    def check_bode_plot(self) -> None:
+        """非対応機種なら UNSUPPORTED_FEATURE(何も送らない。承認より前の確認用)。"""
+        self._require("bode_plot", "the bode plot")
+
+    def configure_bode_plot(self, *, amplitude_v: float | None = None, **values: object) -> dict:
+        """ボード線図の設定(実行はしない)。検証を全て済ませてから送る。
+
+        実機実測: 入力と出力が同じchになる書き込みは -222。開始は終了の1/10へ、
+        終了は開始の10倍へエラーなしで丸められる。どちらも途中の状態で起きないよう
+        送る順を決める(入れ替えは空きchを経由する)。
+        """
+        self._require("bode_plot", "the bode plot")
+        plan = self._command_plan(":BODeplot", 0, _BODE_ITEMS, values)
+        amplitude = (
+            None if amplitude_v is None else _float_in_range(amplitude_v, "amplitude_v", 0.02, 10.0)
+        )
+        # 掃引中は変えさせない: 承認した信号(振幅・周波数・ch)を承認なしで変えられる
+        # うえ、曲線の切り替えは機器も拒否する(ガイド3.5.10-11)
+        if parse_bool(self.session.query(":BODeplot:RUNStop?")):
+            raise _invalid(
+                "the bode plot settings can only change while the sweep is stopped "
+                "(call stop_bode_plot first)",
+                {"running": True},
+            )
+        keys = {entry[0] for entry in plan}
+        if keys - {"sweep_type", "points_per_decade", "gain_curve", "phase_curve"}:
+            current = self.get_bode_plot()
+            new = {**current, **{key: values[key] for key in keys}}
+            cur_in, cur_out, new_in, new_out = (
+                self._channel_number(str(value))
+                for value in (current["input_channel"], current["output_channel"],
+                              new["input_channel"], new["output_channel"])
+            )
+            if new_in == new_out:
+                raise _invalid(
+                    f"input_channel and output_channel must differ: CH{new_in}",
+                    {"input_channel": f"CH{new_in}", "output_channel": f"CH{new_out}"},
+                )
+            if float(new["start_hz"]) * 10 > float(new["stop_hz"]):
+                raise _invalid(
+                    "stop_hz must be at least 10 times start_hz (the scope clamps a narrower span)",
+                    {"start_hz": new["start_hz"], "stop_hz": new["stop_hz"]},
+                )
+            late = set()  # 後ろへ回す項目(安定ソートで順序を保つ)
+            detour = []
+            if new_in == cur_out and new_out == cur_in:
+                # 入れ替え: 出力をいったん空きchへ逃がし、入力 → 出力の順に送る
+                spare = next(
+                    (n for n in range(1, self.analog_channels + 1) if n not in (cur_in, cur_out)),
+                    None,
+                )
+                if spare is None:
+                    raise _invalid(
+                        "cannot swap input_channel and output_channel without a free channel",
+                        {"input_channel": f"CH{new_in}", "output_channel": f"CH{new_out}"},
+                    )
+                detour = self._command_plan(
+                    ":BODeplot", 0, _BODE_ITEMS, {"output_channel": f"CH{spare}"}
+                )
+                late.add("output_channel")
+            elif new_in == cur_out:
+                late.add("input_channel")  # 出力を先に動かす
+            if float(new["start_hz"]) * 10 > float(current["stop_hz"]):
+                late.add("start_hz")  # 終了を先に上げる
+            plan = detour + sorted(plan, key=lambda entry: entry[0] in late)
+        applied: dict[str, object] = {
+            key: from_scpi(self.session.set_and_verify(set_cmd, query))
+            for key, set_cmd, query, from_scpi in plan
+        }
+        if amplitude is not None:
+            applied["amplitude_v"] = parse_nr3(
+                self.session.set_and_verify(f":BODeplot:VOLTage ALL,{amplitude}", ":BODeplot:VOLTage? ALL")
+            )
+        return applied
+
+    def start_bode_plot(self) -> None:
+        """ボード線図を有効にして掃引を始める。**AFG から信号が出る**(承認は上位)。
+
+        掃引を始められなければ有効にしたボード線図を無効へ戻してから失敗を返す。
+        """
+        self._require("bode_plot", "the bode plot")
+        self.session.write_checked(":BODeplot:ENABle ON")
+        try:
+            self.session.write_checked(":BODeplot:RUNStop ON")
+        except ScopeError:
+            try:
+                self.session.write_checked(":BODeplot:ENABle OFF")
+            except ScopeError:
+                pass  # 元の失敗を返す(後片付けの失敗で上書きしない)
+            raise
+
+    def stop_bode_plot(self) -> None:
+        """掃引を止めてボード線図を無効にする。"""
+        self._require("bode_plot", "the bode plot")
+        try:
+            self.session.write_checked(":BODeplot:RUNStop OFF")
+        finally:  # 止められなくても無効にはしてみる(AFG を掴んだままにしない)
+            self.session.write_checked(":BODeplot:ENABle OFF")
 
     # -- 波形の録画・再生(issue #97)----------------------------------------
 

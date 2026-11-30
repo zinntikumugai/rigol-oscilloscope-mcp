@@ -64,6 +64,7 @@
 | `trigger_noise_reject` | true | トリガのノイズ除去(`:TRIGger:NREJect`)の可否。未宣言なら読まず `noise_reject: null`、書こうとすれば送信前に `UNSUPPORTED_FEATURE`。mho98のみ |
 | `display_settings` | true | 表示の設定(`:DISPlay`。ガイド3.9)の可否。`configure_display` / `get_display` が使う。mho98のみ |
 | `beeper` | true | ブザー(`:SYSTem:BEEPer`)の可否。`configure_beeper` が使う。mho98のみ |
+| `bode_plot` | true | ボード線図(`:BODeplot`)の可否。`configure_bode_plot` / `run_bode_plot` / `stop_bode_plot` / `get_bode_plot` が使う。mho98のみ |
 | `recording` | true | 波形の録画・再生(`:RECord`。ガイド3.19)の可否。`configure_recording` / `record` / `get_recording` / `select_recorded_frame` が使う。mho98のみ |
 | `logic_analyzer` | true | ロジックアナライザの設定(`:LA`。ガイド3.13)の可否。`configure_logic_analyzer` / `get_logic_analyzer` が使う。ch数は `digital_channels`(ポッドは8chごと)。mho98のみ |
 | `autoset_options` | true | オートセットの挙動設定(`:AUToset:PEAK` / `:OPENch` / `:OVERlap` / `:KEEPcoup`)の可否。`configure_autoset` と `get_capabilities` の `hardware.autoset_options` が使う。mho98のみ |

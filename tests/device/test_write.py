@@ -3613,3 +3613,79 @@ def test_beeper_round_trip(control: ControlService, driver: ScopeDriver) -> None
         assert driver.get_beeper() is before
         assert driver.get_recording()["completion_beep"] is beep0
 
+
+# --------------------------------------------------------------------------
+# ボード線図(issue #102)
+# --------------------------------------------------------------------------
+
+
+def test_bode_settings_are_sent_in_a_safe_order(driver: ScopeDriver) -> None:
+    """設定だけ(実行しない)。終了より上へ開始を動かす・入力と出力を入れ替える、の
+    どちらも途中で機器に丸められたり拒否されたりしない(実機実測: 1桁未満は丸め、
+    同じchは -222)。戻すときも入れ替えになる。"""
+    bode0 = driver.get_bode_plot()
+    assert bode0["running"] is False
+    keep = {k: v for k, v in bode0.items() if k not in ("enabled", "running")}
+    swapped = {"input_channel": bode0["output_channel"], "output_channel": bode0["input_channel"]}
+    try:
+        applied = driver.configure_bode_plot(start_hz=2e6, stop_hz=3e7, **swapped)
+        _report(f"[bode order] applied={applied}")
+        assert applied["start_hz"] == pytest.approx(2e6)
+        assert applied["stop_hz"] == pytest.approx(3e7)
+        assert {k: applied[k] for k in swapped} == swapped
+        assert driver.session.drain_error_queue() == []
+    finally:
+        driver.configure_bode_plot(**keep)
+        assert driver.get_bode_plot() == bode0
+
+
+@requires_afg_output
+@requires_afg_loopback
+def test_bode_plot_runs_and_everything_comes_back(
+    control: ControlService, driver: ScopeDriver, generation: int
+) -> None:
+    """設定 → 実行(承認つき)→ 掃引中であること → 停止。**ボード線図はチャンネル・
+    時間軸・メモリ深さを書き換え AFG の出力を切る**(実機実測)ので、設定一式を先に
+    読んで restore_setup で戻し、AFG の出力は元の ON / OFF へ戻す。"""
+    setup = driver.read_setup()
+    outputs = {ch: driver.get_afg_config(ch)["output"] for ch in (1, 2)}
+    bode0 = driver.get_bode_plot()
+    _report(f"[bode] before={bode0} afg outputs={outputs}")
+    try:
+        control.configure_bode_plot(driver, start_hz=1000.0, stop_hz=10000.0, points_per_decade=10)
+        with pytest.raises(ScopeError) as excinfo:
+            control.run_bode_plot(driver, generation)
+        result = control.run_bode_plot(
+            driver, generation, confirm_token=excinfo.value.detail["confirm_token"]
+        )
+        _report(f"[bode] run={result['bode_plot']}")
+        assert result["bode_plot"]["running"] is True
+        time.sleep(3.0)
+        assert driver.get_bode_plot()["running"] is True
+        assert len(driver.capture_screenshot_bytes()) > 1000
+        assert driver.session.drain_error_queue() == []
+    finally:
+        failures: list[str] = []
+        steps = (
+            ("stop", lambda: control.stop_bode_plot(driver)),
+            ("bode settings", lambda: driver.configure_bode_plot(
+                **{k: v for k, v in bode0.items() if k not in ("enabled", "running")}
+            )),
+            ("setup", lambda: (driver.restore_setup(setup), time.sleep(2.5))),
+        )
+        for name, step in steps:
+            try:
+                step()
+            except Exception as exc:  # 復元は最後まで試みる
+                failures.append(f"{name}: {exc!r}")
+        for ch, was_on in outputs.items():
+            try:
+                if was_on and not driver.get_afg_config(ch)["output"]:
+                    _enable_afg_confirmed(control, driver, generation, ch)
+            except Exception as exc:
+                failures.append(f"afg{ch}: {exc!r}")
+        after = driver.get_bode_plot()
+        _report(f"[bode] after={after}")
+        assert not failures, f"復元に失敗: {failures}"
+        assert after == bode0
+        assert {ch: driver.get_afg_config(ch)["output"] for ch in (1, 2)} == outputs

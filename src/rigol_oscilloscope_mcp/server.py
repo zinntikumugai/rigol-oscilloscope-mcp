@@ -1742,6 +1742,67 @@ def create_server(
         return manager.require_scope().get_display()
 
     @_register
+    def configure_bode_plot(
+        sweep_type: str | None = None,
+        input_channel: str | None = None,
+        output_channel: str | None = None,
+        start_hz: float | None = None,
+        stop_hz: float | None = None,
+        points_per_decade: int | None = None,
+        amplitude_v: float | None = None,
+        gain_curve: bool | None = None,
+        phase_curve: bool | None = None,
+    ) -> dict:
+        """Set up a bode plot (frequency response measured with the built-in
+        generator) without running it. Omitted items are left unchanged.
+        sweep_type "log" / "linear"; input_channel / output_channel are the
+        channels on the circuit's input and output (they must differ); start_hz
+        10 Hz-3 MHz, stop_hz 100 Hz-30 MHz (stop_hz at least 10x start_hz);
+        points_per_decade 10-100; amplitude_v 0.02-10 V (sweep amplitude);
+        gain_curve / phase_curve show the curves. Nothing can change while the
+        sweep runs (stop_bode_plot first). Then run_bode_plot.
+        """
+        settings = {
+            "sweep_type": sweep_type,
+            "input_channel": input_channel,
+            "output_channel": output_channel,
+            "start_hz": start_hz,
+            "stop_hz": stop_hz,
+            "points_per_decade": points_per_decade,
+            "amplitude_v": amplitude_v,
+            "gain_curve": gain_curve,
+            "phase_curve": phase_curve,
+        }
+        return control.configure_bode_plot(manager.require_scope(), **settings)
+
+    @_register
+    def get_bode_plot() -> dict:
+        """Read the bode plot settings and whether it is enabled / sweeping. The
+        gain and phase results are only drawn on the screen (capture_screenshot)."""
+        return manager.require_scope().get_bode_plot()
+
+    @_register
+    def run_bode_plot(confirm_token: str | None = None) -> dict:
+        """Start the bode plot sweep. The built-in generator drives a swept sine
+        into whatever is connected to the AFG output, and the scope changes the
+        channel scales/coupling, timebase and memory depth and turns the AFG
+        outputs off. Call save_setup first to bring settings back later.
+
+        It needs the confirmation flow: the first call does not execute and
+        returns a confirm_token, so ask the human user (is the circuit wired and
+        safe for the signal?) and then call again with that confirm_token. The
+        sweep takes about 1.5 s per point; look at the result with
+        capture_screenshot and finish with stop_bode_plot.
+        """
+        return control.run_bode_plot(manager.require_scope(), manager.generation, confirm_token)
+
+    @_register
+    def stop_bode_plot() -> dict:
+        """Stop the bode plot sweep and turn the bode plot off. Settings changed by
+        the bode plot stay changed (use restore_setup) and the AFG outputs stay off."""
+        return control.stop_bode_plot(manager.require_scope())
+
+    @_register
     def configure_recording(
         enabled: bool | None = None,
         frames: int | str | None = None,

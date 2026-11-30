@@ -548,6 +548,20 @@ _DISPLAY_PROPS: tuple[tuple[str, str, object, object], ...] = (
     ("freeze", "WHOLd", "bool", False),
 )
 
+#: ボード線図(ガイド3.5。issue #102)。既定値は実機の初期応答
+_BODE_PROPS: tuple[tuple[str, str, object, object], ...] = (
+    ("enabled", "ENABle", "bool", False),
+    ("running", "RUNStop", "bool", False),
+    ("sweep", "SWEeptype", ("LOG", "LINE"), "LOG"),
+    ("ref_in", "REF:IN", tuple(f"CHANnel{n}" for n in range(1, 5)), "CHAN1"),
+    ("ref_out", "REF:OUT", tuple(f"CHANnel{n}" for n in range(1, 5)), "CHAN2"),
+    ("start", "STARt", "nr3", 100.0),
+    ("stop", "STOP", "nr3", 1.0e6),
+    ("points", "POINts", ("int", 10, 100), 10),
+    ("gain", "GAINcurve:ENABle", "bool", True),
+    ("phase", "PHASEcurve:ENABle", "bool", True),
+)
+
 _TRIGGER_STATUS = {"RUN": "TD", "STOP": "STOP", "SINGLE": "WAIT"}
 
 # ---------------------------------------------------------------------------
@@ -1185,6 +1199,9 @@ class FakeScope:
         }
         #: ブザー(:SYSTem:BEEPer。issue #104)。実機の初期応答は OFF
         self.beeper = False
+        #: ボード線図(:BODeplot。issue #102)
+        self.bode: dict = {key: default for key, _, _, default in _BODE_PROPS}
+        self.bode["amplitude"] = 0.2
         #: 波形の録画・再生(:RECord。issue #97)。値は実機の初期応答
         self.recording: dict = {
             "enabled": False, "frames": 1000, "interval": 1e-8, "prompt": True,
@@ -1367,6 +1384,20 @@ class FakeScope:
             (rf":?{_mn('SYSTem')}:{_mn('BEEPer')}\?", lambda m: b"1" if self.beeper else b"0"),
             (rf":?{_mn('SYSTem')}:{_mn('BEEPer')}\s+{_VALUE}", lambda m: setattr(self, "beeper", self._on_off(m.group(1)))),
         ]
+        bode = rf":?{_mn('BODeplot')}"
+        entries += [
+            (rf"{bode}:{_mn('VOLTage')}\?\s+ALL", lambda m: f"{self.bode['amplitude']:.6E}".encode()),
+            (rf"{bode}:{_mn('VOLTage')}\s+ALL,{_VALUE}", lambda m: self.bode.update(amplitude=self._float(m.group(1)))),
+        ]
+        # 書き込みは制約つき(_bode_write)。先に一致させて汎用の書き込みを隠す
+        entries += [
+            (
+                rf"{bode}:{':'.join(_mn_indexed(part) for part in spec.split(':'))}\s+{_VALUE}",
+                lambda m, k=key, t=kind: self._bode_write(k, t, m.group(1)),
+            )
+            for key, spec, kind, _ in _BODE_PROPS
+        ]
+        entries += self._prop_entries(bode, _BODE_PROPS, self.bode)
         timebase = rf":?{_mn('TIMebase')}:{_mn('MAIN')}"
         trigger = rf":?{_mn('TRIGger')}"
         edge = rf"{trigger}:{_mn('EDGE')}"
@@ -2604,6 +2635,25 @@ class FakeScope:
         else:
             value = self._enum(token, kind)  # 列挙(仕様タプル)
         state[key] = value
+        return None
+
+    def _bode_write(self, key: str, kind: object, token: str) -> None:
+        """ボード線図の書き込み。実機実測: 入力と出力が同じchになる書き込みは -222、
+        開始は終了の1/10へ・終了は開始の10倍へエラーなしで丸める。掃引中の曲線の
+        切り替えは拒否する(ガイド3.5.10-11。エラー番号は未確認)。"""
+        state = self.bode
+        before = dict(state)
+        self._prop_write(state, key, kind, token)
+        if key in ("gain", "phase") and before["running"]:
+            state.update(before)
+            self.error_queue.append(EXECUTE_ERROR)
+        elif state["ref_in"] == state["ref_out"]:
+            state.update(before)
+            self.error_queue.append(OUT_OF_RANGE)
+        elif key == "start":
+            state["start"] = min(state["start"], state["stop"] / 10)
+        elif key == "stop":
+            state["stop"] = max(state["stop"], state["start"] * 10)
         return None
 
     # -- 内部: カーソル ---------------------------------------------------

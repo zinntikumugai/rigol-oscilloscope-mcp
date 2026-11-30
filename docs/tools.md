@@ -582,6 +582,9 @@ Phase 3は**同梱スキルで実現した**(サーバー側Toolなし)。測定
 | `configure_display` | SAFE_WRITE | 低(#101) |
 | `get_display` | READ_ONLY | 低(#101) |
 | `configure_beeper` | SAFE_WRITE | 低(#104) |
+| `configure_bode_plot` / `stop_bode_plot` | SAFE_WRITE | 低(#102) |
+| `get_bode_plot` | READ_ONLY | 低(#102) |
+| `run_bode_plot` | DANGEROUS_WRITE | 低(#102) |
 | `configure_recording` / `record` / `select_recorded_frame` | SAFE_WRITE | 高(#97) |
 | `get_recording` | READ_ONLY | 高(#97) |
 | `get_logic_analyzer` | READ_ONLY | 中(#86) |
@@ -623,7 +626,7 @@ Phase 3は**同梱スキルで実現した**(サーバー側Toolなし)。測定
 | `configure_acquisition` | SAFE_WRITE | M6 |
 | `raw_scpi` | DANGEROUS_WRITE | 開発用 |
 
-登録Tool数は60(Phase 1: 12 + Phase 2: 7 + Phase 4: 9 + Phase M1: 2 + Phase M2: 6 + Phase M3: 2 + Phase M4: 2 + Phase M6: 2 + Phase M7: 4 + 中優先(#70-#72): 4 + ロジックアナライザ(#86): 2 + 録画・再生(#97): 4 + 時刻の設定(#10): 1 + 表示の設定(#101): 2 + ブザー(#104): 1。`recommend_setup` / `raw_scpi` は未登録)。Phase M1(MATH演算)の詳細は**11章**、Phase M2(カーソル・計測器・ヒストグラム)は**12章**、Phase M3(リファレンス波形)は**13章**、Phase M4(測定の前提設定と統計)は**14章**、Phase M5(トリガ種別)は**15章**、Phase M6(取得モード)は**16章**(`force_trigger` は4章)、Phase M7(イベント検索)は**17章**、Pass/Fail試験は**18章**にある(いずれも既存章番号の参照を壊さないため末尾に追加している)。
+登録Tool数は64(Phase 1: 12 + Phase 2: 7 + Phase 4: 9 + Phase M1: 2 + Phase M2: 6 + Phase M3: 2 + Phase M4: 2 + Phase M6: 2 + Phase M7: 4 + 中優先(#70-#72): 4 + ロジックアナライザ(#86): 2 + 録画・再生(#97): 4 + 時刻の設定(#10): 1 + 表示の設定(#101): 2 + ブザー(#104): 1 + ボード線図(#102): 4。`recommend_setup` / `raw_scpi` は未登録)。Phase M1(MATH演算)の詳細は**11章**、Phase M2(カーソル・計測器・ヒストグラム)は**12章**、Phase M3(リファレンス波形)は**13章**、Phase M4(測定の前提設定と統計)は**14章**、Phase M5(トリガ種別)は**15章**、Phase M6(取得モード)は**16章**(`force_trigger` は4章)、Phase M7(イベント検索)は**17章**、Pass/Fail試験は**18章**にある(いずれも既存章番号の参照を壊さないため末尾に追加している)。
 
 将来(Phase 4の残り): `:PERiod` / `:VOLTage:HIGH`/`:LOW`(恒久スキップ。`frequency_hz`/`amplitude_vpp`+`offset_v`で表現可能なため)、DHOファミリの `:SOURce`(番号なし・DGモジュール)対応。Logic Analyzer の設定は20章(issue #86)。
 
@@ -1349,4 +1352,29 @@ MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標
 ### `configure_beeper` — SAFE_WRITE
 
 `enabled`(bool)でブザー(キー音・警告音。`:SYSTem:BEEPer`。ガイド3.24.3)を ON / OFF する。返却は `requested` / `applied` / `changed`。今の状態は `get_capabilities` の `hardware.beeper` で読める。録画完了のブザーは別の設定で、`configure_recording(completion_beep=...)` で切り替える(`get_recording` の `completion_beep`)。capability `beeper`(mho98)
+
+---
+
+## 25. ボード線図(issue #102)
+
+内蔵 AFG から掃引する正弦波を被測定回路へ出し、入力ch / 出力chの比からゲインと位相の周波数特性を描く(ガイド3.5)。**結果を数値で読むクエリは無い**ので、`capture_screenshot` で画面を見る。ライセンスは不要。
+
+### `configure_bode_plot` — SAFE_WRITE
+
+`sweep_type`(`log` / `linear`)/ `input_channel` / `output_channel`(CH1〜CH4、**同じchは不可**。機器は `-222`)/ `start_hz`(10Hz〜3MHz)/ `stop_hz`(100Hz〜30MHz。**終了は開始の10倍以上**)/ `points_per_decade`(10〜100)/ `amplitude_v`(掃引振幅 0.02〜10V。`:VOLTage ALL,<amp>`)/ `gain_curve` / `phase_curve`(曲線の表示)。実行はしない。**掃引中はどの項目も変えられない**(送信前に `INVALID_PARAMETER`。承認した信号を承認なしで変えさせないため。曲線の切り替えは機器も停止中しか受け付けない)。
+
+- 実機実測: 開始と終了が1桁に満たないと、機器は**エラーなしで**開始を終了の1/10へ(終了を書けば開始の10倍へ)丸める。送信前に拒否し、途中で丸められないよう送る順を決める(開始を今の終了より上へ動かすときは終了を先に送る)
+- 入力と出力の入れ替え(CH1/CH2 → CH2/CH1)は、途中で同じchにならないよう出力をいったん空きchへ移してから送る
+
+### `run_bode_plot` — DANGEROUS_WRITE
+
+ボード線図を有効にして掃引を始める。**AFG の出力に信号が出る**ので承認が要る。実機実測: **入力/出力chの縦軸と結合(AC)、時間軸、メモリ深さを書き換え、AFG の出力を切る**(有効にすると AFG2、止めると AFG1 も OFF)。掃引は1点あたり約1.5秒。先に `save_setup` しておけば `restore_setup` でチャンネル・時間軸・メモリ深さは戻るが、**AFG の出力状態は戻らない**(`enable_afg` で入れ直す)。承認トークンは発行時のボード線図の設定(振幅・周波数・ch)に束縛し、承認文に振幅と周波数範囲を出す。承認の後に設定を変えるとトークンは使えない(`enable_afg` と同じ)。掃引を始められなければボード線図を無効へ戻し、始めた後の読み戻しに失敗したら止めて無効にしてから失敗を返す。掃引中は取り込みをボード線図が使うので、`stop_bode_plot` までは `run` / `stop` / `single` / `force_trigger` を呼ばない(返却の `note` でも伝える。サーバー側では止めない: 呼び出しごとに状態を問い合わせる通信が増えるうえ、掃引中の `:STOP` などの挙動は実機で確かめていない)。
+
+### `stop_bode_plot` — SAFE_WRITE / `get_bode_plot` — READ_ONLY
+
+止めて無効にする(止めるのに失敗しても無効にはしてみる)/ 設定と `enabled` / `running`。capability `bode_plot`、方言 `bode_sweep_types`(mho98)
+
+### 見送り: `:NAVigate`(issue #103)
+
+検索ナビゲーション(`:NAVigate:SEARch:STARt` / `NEXT` / `BACK` / `END`)は実機で**常に `-200`**(停止中・検索結果ありでも)。時間ナビゲーションは停止中だけ動くが画面のスクロールにすぎない。イベントへの移動は `get_search_results` の時刻を `configure_timebase(position_s=...)` に渡せば足りるので、Tool は作らない
 
