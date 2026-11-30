@@ -84,7 +84,8 @@ _BODE_RISK = (
 _BODE_RUN_NOTE = (
     "The sweep is running (it takes a while: about 1.5 s per point). The gain and "
     "phase curves are only drawn on the screen; check them with capture_screenshot, "
-    "and call stop_bode_plot when done."
+    "and call stop_bode_plot when done. The bode plot owns the acquisition while it "
+    "sweeps: do not call run / stop / single / force_trigger until then."
 )
 _BODE_STOP_NOTE = (
     "The bode plot is off. The scope left the channel scales/coupling, timebase and "

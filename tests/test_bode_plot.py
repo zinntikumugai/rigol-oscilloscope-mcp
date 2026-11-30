@@ -113,6 +113,7 @@ def test_run_needs_confirmation_and_sends_nothing_before(
     assert ":BODeplot:ENABle ON" in scope.command_log
     assert ":BODeplot:RUNStop ON" in scope.command_log
     assert "capture_screenshot" in result["note"]
+    assert "do not call run / stop / single" in result["note"]
 
 
 def test_stop_bode_plot(driver: ScopeDriver, control: ControlService, scope: FakeScope) -> None:
