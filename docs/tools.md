@@ -1290,7 +1290,7 @@ MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標
 
 ### `get_recording` — READ_ONLY
 
-`enabled` / `recording` / `frames` / `interval_s` / `max_frames` / `recorded_frames` / `current_frame` / `current_time_s`(先頭フレームからの秒。録ったフレームが無ければ `null`)。
+`enabled` / `recording` / `frames` / `interval_s` / `completion_beep` / `max_frames` / `recorded_frames` / `current_frame` / `current_time_s`(先頭フレームからの秒。録ったフレームが無ければ `null`)。
 
 ### `select_recorded_frame` — SAFE_WRITE
 
