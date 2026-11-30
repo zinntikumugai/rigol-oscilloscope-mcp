@@ -70,7 +70,10 @@ _SET_CLOCK_RISK = (
 _UTC_OFFSET_RE = re.compile(r"([+-])(\d{2}):(\d{2})")
 _WALL_CLOCK_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
 
-_BODE_DESCRIPTION = "Run a bode plot (frequency sweep from the built-in generator)"
+_BODE_DESCRIPTION = (
+    "Run a bode plot: the built-in generator sweeps a {amplitude_v:g} V sine from "
+    "{start_hz:g} Hz to {stop_hz:g} Hz (input {input_channel}, output {output_channel})"
+)
 _BODE_RISK = (
     "The built-in signal generator drives a swept sine into whatever is connected to "
     "the AFG output. The scope also changes the vertical scale and coupling of the "
@@ -562,10 +565,12 @@ class ControlService:
         self, driver: ScopeDriver, generation: int, confirm_token: str | None = None
     ) -> dict:
         """ボード線図を実行する(DANGEROUS_WRITE。AFG から信号が出る)。承認を要求する。"""
-        driver.check_bode_plot()  # 非対応機種は承認より前に UNSUPPORTED_FEATURE(何も送らない)
+        # トークンは発行時の設定に束縛する: 承認の後に振幅などを変えるとトークンは
+        # 使えない(enable_afg と同じ。承認後の振幅吊り上げの防止)
+        settings = driver.get_bode_plot()
         self._require_confirmation(
-            "run_bode_plot", {}, generation, confirm_token,
-            description=_BODE_DESCRIPTION, risk=_BODE_RISK,
+            "run_bode_plot", {"settings": settings}, generation, confirm_token,
+            description=_BODE_DESCRIPTION.format(**settings), risk=_BODE_RISK,
         )
         with self._audited("run_bode_plot", {}) as record:
             self._acquisition_epoch += 1  # 取り込みの設定も変わる

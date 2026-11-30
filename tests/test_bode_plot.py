@@ -104,7 +104,8 @@ def test_run_needs_confirmation_and_sends_nothing_before(
         control.run_bode_plot(driver, 1)
 
     assert excinfo.value.code == ErrorCode.USER_CONFIRMATION_REQUIRED
-    assert scope.command_log == []  # 承認前は読み取りも送らない
+    assert [c for c in scope.command_log if "?" not in c] == []  # 承認前は書かない
+    assert "0.2 V" in excinfo.value.detail["description"]  # 承認する掃引の中身を見せる
     token = excinfo.value.detail["confirm_token"]
     result = control.run_bode_plot(driver, 1, confirm_token=token)
 
@@ -185,16 +186,26 @@ def test_fake_scope_refuses_the_same_channel(scope: FakeScope) -> None:
     assert scope.handle(":SYSTem:ERRor?").startswith(b"-222")
 
 
-@pytest.mark.parametrize("key", ["gain_curve", "phase_curve"])
-def test_curves_cannot_change_while_running(
-    driver: ScopeDriver, scope: FakeScope, key: str
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"gain_curve": False},  # ガイド3.5.10-11: 掃引中は切り替えられない
+        {"phase_curve": False},
+        {"amplitude_v": 10},  # 承認した掃引の信号を承認なしで変えさせない
+        {"start_hz": 1000},
+        {"output_channel": "CH3"},
+        {"sweep_type": "linear"},
+    ],
+)
+def test_settings_cannot_change_while_running(
+    driver: ScopeDriver, scope: FakeScope, kwargs
 ) -> None:
-    """ガイド3.5.10-11: 掃引中は曲線の表示を切り替えられない。送信前に拒否する。"""
+    """掃引中の設定変更は送信前に拒否する(先に stop_bode_plot)。"""
     driver.start_bode_plot()
     scope.command_log.clear()
 
     with pytest.raises(ScopeError) as excinfo:
-        driver.configure_bode_plot(**{key: False})
+        driver.configure_bode_plot(**kwargs)
 
     assert excinfo.value.code == ErrorCode.INVALID_PARAMETER
     assert [c for c in scope.command_log if "?" not in c] == []
@@ -230,3 +241,37 @@ def test_run_on_unsupported_profile_fails_before_confirmation(
 
     assert excinfo.value.code == ErrorCode.UNSUPPORTED_FEATURE
     assert scope.command_log == []
+
+
+def test_token_is_bound_to_the_settings_it_approved(
+    driver: ScopeDriver, control: ControlService, scope: FakeScope
+) -> None:
+    """承認の後に振幅などを変えるとトークンは使えない(enable_afg と同じ)。"""
+    with pytest.raises(ScopeError) as excinfo:
+        control.run_bode_plot(driver, 1)
+    token = excinfo.value.detail["confirm_token"]
+    control.configure_bode_plot(driver, amplitude_v=10)
+
+    with pytest.raises(ScopeError):
+        control.run_bode_plot(driver, 1, confirm_token=token)
+
+    assert ":BODeplot:RUNStop ON" not in scope.command_log
+
+
+def test_failed_stop_still_turns_the_bode_plot_off(
+    driver: ScopeDriver, scope: FakeScope, monkeypatch
+) -> None:
+    driver.start_bode_plot()
+    write_checked = driver.session.write_checked
+
+    def refuse(command: str) -> None:
+        if command == ":BODeplot:RUNStop OFF":
+            raise ScopeError(ErrorCode.SCPI_ERROR, "refused", {})
+        write_checked(command)
+
+    monkeypatch.setattr(driver.session, "write_checked", refuse)
+
+    with pytest.raises(ScopeError):
+        driver.stop_bode_plot()
+
+    assert ":BODeplot:ENABle OFF" in scope.command_log

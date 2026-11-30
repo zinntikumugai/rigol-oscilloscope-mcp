@@ -1361,18 +1361,18 @@ MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標
 
 ### `configure_bode_plot` — SAFE_WRITE
 
-`sweep_type`(`log` / `linear`)/ `input_channel` / `output_channel`(CH1〜CH4、**同じchは不可**。機器は `-222`)/ `start_hz`(10Hz〜3MHz)/ `stop_hz`(100Hz〜30MHz。**終了は開始の10倍以上**)/ `points_per_decade`(10〜100)/ `amplitude_v`(掃引振幅 0.02〜10V。`:VOLTage ALL,<amp>`)/ `gain_curve` / `phase_curve`(曲線の表示。停止中だけ切り替えられる。掃引中は送信前に `INVALID_PARAMETER`)。実行はしない。
+`sweep_type`(`log` / `linear`)/ `input_channel` / `output_channel`(CH1〜CH4、**同じchは不可**。機器は `-222`)/ `start_hz`(10Hz〜3MHz)/ `stop_hz`(100Hz〜30MHz。**終了は開始の10倍以上**)/ `points_per_decade`(10〜100)/ `amplitude_v`(掃引振幅 0.02〜10V。`:VOLTage ALL,<amp>`)/ `gain_curve` / `phase_curve`(曲線の表示)。実行はしない。**掃引中はどの項目も変えられない**(送信前に `INVALID_PARAMETER`。承認した信号を承認なしで変えさせないため。曲線の切り替えは機器も停止中しか受け付けない)。
 
 - 実機実測: 開始と終了が1桁に満たないと、機器は**エラーなしで**開始を終了の1/10へ(終了を書けば開始の10倍へ)丸める。送信前に拒否し、途中で丸められないよう送る順を決める(開始を今の終了より上へ動かすときは終了を先に送る)
 - 入力と出力の入れ替え(CH1/CH2 → CH2/CH1)は、途中で同じchにならないよう出力をいったん空きchへ移してから送る
 
 ### `run_bode_plot` — DANGEROUS_WRITE
 
-ボード線図を有効にして掃引を始める。**AFG の出力に信号が出る**ので承認が要る。実機実測: **入力/出力chの縦軸と結合(AC)、時間軸、メモリ深さを書き換え、AFG の出力を切る**(有効にすると AFG2、止めると AFG1 も OFF)。掃引は1点あたり約1.5秒。先に `save_setup` しておけば `restore_setup` でチャンネル・時間軸・メモリ深さは戻るが、**AFG の出力状態は戻らない**(`enable_afg` で入れ直す)。
+ボード線図を有効にして掃引を始める。**AFG の出力に信号が出る**ので承認が要る。実機実測: **入力/出力chの縦軸と結合(AC)、時間軸、メモリ深さを書き換え、AFG の出力を切る**(有効にすると AFG2、止めると AFG1 も OFF)。掃引は1点あたり約1.5秒。先に `save_setup` しておけば `restore_setup` でチャンネル・時間軸・メモリ深さは戻るが、**AFG の出力状態は戻らない**(`enable_afg` で入れ直す)。承認トークンは発行時のボード線図の設定(振幅・周波数・ch)に束縛し、承認文に振幅と周波数範囲を出す。承認の後に設定を変えるとトークンは使えない(`enable_afg` と同じ)。掃引を始められなければボード線図を無効へ戻す。
 
 ### `stop_bode_plot` — SAFE_WRITE / `get_bode_plot` — READ_ONLY
 
-止めて無効にする / 設定と `enabled` / `running`。capability `bode_plot`、方言 `bode_sweep_types`(mho98)
+止めて無効にする(止めるのに失敗しても無効にはしてみる)/ 設定と `enabled` / `running`。capability `bode_plot`、方言 `bode_sweep_types`(mho98)
 
 ### 見送り: `:NAVigate`(issue #103)
 

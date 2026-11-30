@@ -1756,9 +1756,10 @@ def create_server(
         generator) without running it. Omitted items are left unchanged.
         sweep_type "log" / "linear"; input_channel / output_channel are the
         channels on the circuit's input and output (they must differ); start_hz
-        10 Hz-3 MHz, stop_hz 100 Hz-30 MHz (start < stop); points_per_decade 10-100;
-        amplitude_v 0.02-10 V (sweep amplitude); gain_curve / phase_curve show the
-        curves (change them only while stopped). Then run_bode_plot.
+        10 Hz-3 MHz, stop_hz 100 Hz-30 MHz (stop_hz at least 10x start_hz);
+        points_per_decade 10-100; amplitude_v 0.02-10 V (sweep amplitude);
+        gain_curve / phase_curve show the curves. Nothing can change while the
+        sweep runs (stop_bode_plot first). Then run_bode_plot.
         """
         settings = {
             "sweep_type": sweep_type,

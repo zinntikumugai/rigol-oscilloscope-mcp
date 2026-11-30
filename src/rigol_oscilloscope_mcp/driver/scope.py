@@ -1384,15 +1384,17 @@ class ScopeDriver:
         amplitude = (
             None if amplitude_v is None else _float_in_range(amplitude_v, "amplitude_v", 0.02, 10.0)
         )
+        # 掃引中は変えさせない: 承認した信号(振幅・周波数・ch)を承認なしで変えられる
+        # うえ、曲線の切り替えは機器も拒否する(ガイド3.5.10-11)
+        if parse_bool(self.session.query(":BODeplot:RUNStop?")):
+            raise _invalid(
+                "the bode plot settings can only change while the sweep is stopped "
+                "(call stop_bode_plot first)",
+                {"running": True},
+            )
         keys = {entry[0] for entry in plan}
-        if keys - {"sweep_type", "points_per_decade"}:
+        if keys - {"sweep_type", "points_per_decade", "gain_curve", "phase_curve"}:
             current = self.get_bode_plot()
-            if keys & {"gain_curve", "phase_curve"} and current["running"]:
-                raise _invalid(
-                    "gain_curve / phase_curve can only change while the sweep is stopped "
-                    "(call stop_bode_plot first)",
-                    {"running": True},
-                )
             new = {**current, **{key: values[key] for key in keys}}
             cur_in, cur_out, new_in, new_out = (
                 self._channel_number(str(value))
@@ -1414,8 +1416,14 @@ class ScopeDriver:
             if new_in == cur_out and new_out == cur_in:
                 # 入れ替え: 出力をいったん空きchへ逃がし、入力 → 出力の順に送る
                 spare = next(
-                    n for n in range(1, self.analog_channels + 1) if n not in (cur_in, cur_out)
+                    (n for n in range(1, self.analog_channels + 1) if n not in (cur_in, cur_out)),
+                    None,
                 )
+                if spare is None:
+                    raise _invalid(
+                        "cannot swap input_channel and output_channel without a free channel",
+                        {"input_channel": f"CH{new_in}", "output_channel": f"CH{new_out}"},
+                    )
                 detour = self._command_plan(
                     ":BODeplot", 0, _BODE_ITEMS, {"output_channel": f"CH{spare}"}
                 )
@@ -1454,8 +1462,10 @@ class ScopeDriver:
     def stop_bode_plot(self) -> None:
         """掃引を止めてボード線図を無効にする。"""
         self._require("bode_plot", "the bode plot")
-        self.session.write_checked(":BODeplot:RUNStop OFF")
-        self.session.write_checked(":BODeplot:ENABle OFF")
+        try:
+            self.session.write_checked(":BODeplot:RUNStop OFF")
+        finally:  # 止められなくても無効にはしてみる(AFG を掴んだままにしない)
+            self.session.write_checked(":BODeplot:ENABle OFF")
 
     # -- 波形の録画・再生(issue #97)----------------------------------------
 
