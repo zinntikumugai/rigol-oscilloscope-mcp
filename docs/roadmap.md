@@ -184,7 +184,7 @@
 | 機能 | 下げる理由 |
 |---|---|
 | ~~**`:BODeplot`**~~ | **実装した**(issue #102)。結果は画面のみ(V-7)。実行は AFG から信号を出し、チャンネル・時間軸・メモリ深さを書き換え AFG の出力を切るので承認が要る |
-| **`:NAVigate`** | 移動系コマンド(NEXT/BACK/STARt/END/PLAY)が**全て Return Format N/A**。移動先の時刻もイベント番号も返らないためAIには使えない。イベント間移動は `:SEARch:EVENt`(移動 + 現在位置のクエリが1コマンドで完結)で代替できる | **実機でも見送りを確認**(issue #103、V-8)
+| **`:NAVigate`** | 移動系コマンド(NEXT/BACK/STARt/END/PLAY)が**全て Return Format N/A**。移動先の時刻もイベント番号も返らないためAIには使えない。イベント間移動は `:SEARch:EVENt`(移動 + 現在位置のクエリが1コマンドで完結)で代替できる。**実機でも見送りを確認**(issue #103、V-8) |
 | ~~`:RECord`~~ | **完了**(issue #97。`configure_recording` / `record` / `get_recording` / `select_recorded_frame`)。V-1 は YES: フレームを選ぶと `:WAVeform:DATA?` がそのフレームを返す |
 | ~~ビデオトリガ(`:TRIGger:VIDeo`)/ MIL-STD-1553トリガ(`:TRIGger:M1553`)~~ | **完了**(ビデオは issue #100、1553 は issue #74) |
 | 時刻の**設定**(`:SYSTem:DATE` / `:TIME` の書き込み) | ずれの検出(取得)は M8 で「高」。**AIが機器のグローバル状態を勝手に書き換えるのは越権**なので、人間が明示的に求めたときだけ実装すればよい |

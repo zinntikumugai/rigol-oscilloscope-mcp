@@ -76,6 +76,10 @@ def test_configure_bode_plot_sets_and_reads_back(driver: ScopeDriver, scope: Fak
         {"start_hz": 5},
         {"stop_hz": 5e7},
         {"start_hz": 2e5, "stop_hz": 1e5},
+        {"start_hz": 2e5},  # 終了(1MHz)まで1桁に満たない
+        {"start_hz": 1e3, "stop_hz": 5e3},
+        {"input_channel": "CHANnel2"},  # 表記が違っても出力と同じch
+        {"input_channel": "chan2"},
         {"points_per_decade": 5},
         {"amplitude_v": 20},
         {"sweep_type": "octave"},
@@ -100,7 +104,7 @@ def test_run_needs_confirmation_and_sends_nothing_before(
         control.run_bode_plot(driver, 1)
 
     assert excinfo.value.code == ErrorCode.USER_CONFIRMATION_REQUIRED
-    assert [c for c in scope.command_log if "?" not in c] == []
+    assert scope.command_log == []  # 承認前は読み取りも送らない
     token = excinfo.value.detail["confirm_token"]
     result = control.run_bode_plot(driver, 1, confirm_token=token)
 
@@ -127,6 +131,102 @@ def test_unsupported_profile_sends_nothing(scope: FakeScope) -> None:
 
     with pytest.raises(ScopeError) as excinfo:
         driver.get_bode_plot()
+
+    assert excinfo.value.code == ErrorCode.UNSUPPORTED_FEATURE
+    assert scope.command_log == []
+
+
+def test_fake_scope_clamps_the_span_to_one_decade(driver: ScopeDriver, scope: FakeScope) -> None:
+    """**実機実測**: 開始は終了の1/10へ、終了は開始の10倍へ、エラーなしで丸められる。"""
+    scope.handle(":BODeplot:STARt 2e6")
+    scope.handle(":BODeplot:STOP 50")
+
+    assert driver.get_bode_plot()["start_hz"] == 1.0e5
+    assert driver.get_bode_plot()["stop_hz"] == 1.0e6
+
+
+def test_raising_the_span_sends_stop_before_start(driver: ScopeDriver, scope: FakeScope) -> None:
+    """今の終了(1MHz)より上へ開始を動かすときは、先に終了を上げないと開始が丸められる。"""
+    applied = driver.configure_bode_plot(start_hz=2e6, stop_hz=3e7)
+
+    assert applied["start_hz"] == 2e6
+    assert applied["stop_hz"] == 3e7
+    sent = [c for c in scope.command_log if "?" not in c]
+    first = [c.split()[0] for c in sent if c.startswith((":BODeplot:STOP ", ":BODeplot:STARt "))]
+    assert first == [":BODeplot:STOP", ":BODeplot:STARt"]
+
+
+def test_lowering_the_span_sends_start_before_stop(driver: ScopeDriver) -> None:
+    driver.configure_bode_plot(start_hz=1e5, stop_hz=1e7)
+
+    applied = driver.configure_bode_plot(start_hz=10, stop_hz=1e3)
+
+    assert (applied["start_hz"], applied["stop_hz"]) == (10.0, 1e3)
+
+
+def test_swapping_input_and_output_channels(driver: ScopeDriver) -> None:
+    """入力と出力を入れ替える。途中で同じchになると機器が拒否する(-222)ので空きchを経由する。"""
+    applied = driver.configure_bode_plot(input_channel="CH2", output_channel="CH1")
+
+    assert applied == {"input_channel": "CH2", "output_channel": "CH1"}
+    state = driver.get_bode_plot()
+    assert (state["input_channel"], state["output_channel"]) == ("CH2", "CH1")
+
+
+def test_moving_input_onto_the_old_output(driver: ScopeDriver) -> None:
+    applied = driver.configure_bode_plot(input_channel="CH2", output_channel="CH3")
+
+    assert applied == {"input_channel": "CH2", "output_channel": "CH3"}
+
+
+def test_fake_scope_refuses_the_same_channel(scope: FakeScope) -> None:
+    scope.handle(":BODeplot:REF:IN CHAN2")
+
+    assert scope.handle(":SYSTem:ERRor?").startswith(b"-222")
+
+
+@pytest.mark.parametrize("key", ["gain_curve", "phase_curve"])
+def test_curves_cannot_change_while_running(
+    driver: ScopeDriver, scope: FakeScope, key: str
+) -> None:
+    """ガイド3.5.10-11: 掃引中は曲線の表示を切り替えられない。送信前に拒否する。"""
+    driver.start_bode_plot()
+    scope.command_log.clear()
+
+    with pytest.raises(ScopeError) as excinfo:
+        driver.configure_bode_plot(**{key: False})
+
+    assert excinfo.value.code == ErrorCode.INVALID_PARAMETER
+    assert [c for c in scope.command_log if "?" not in c] == []
+
+
+def test_failed_start_turns_the_bode_plot_off(
+    driver: ScopeDriver, scope: FakeScope, monkeypatch
+) -> None:
+    """掃引を始められなければ有効にしたボード線図を無効へ戻す(AFG を掴んだままにしない)。"""
+    write_checked = driver.session.write_checked
+
+    def refuse(command: str) -> None:
+        if command == ":BODeplot:RUNStop ON":
+            raise ScopeError(ErrorCode.SCPI_ERROR, "refused", {})
+        write_checked(command)
+
+    monkeypatch.setattr(driver.session, "write_checked", refuse)
+
+    with pytest.raises(ScopeError):
+        driver.start_bode_plot()
+
+    assert ":BODeplot:ENABle OFF" in scope.command_log
+    assert driver.get_bode_plot()["enabled"] is False
+
+
+def test_run_on_unsupported_profile_fails_before_confirmation(
+    scope: FakeScope, control: ControlService
+) -> None:
+    driver = make_driver(scope, "rigol-generic")
+
+    with pytest.raises(ScopeError) as excinfo:
+        control.run_bode_plot(driver, 1)
 
     assert excinfo.value.code == ErrorCode.UNSUPPORTED_FEATURE
     assert scope.command_log == []

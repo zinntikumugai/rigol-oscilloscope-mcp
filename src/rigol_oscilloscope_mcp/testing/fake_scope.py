@@ -1387,6 +1387,14 @@ class FakeScope:
             (rf"{bode}:{_mn('VOLTage')}\?\s+ALL", lambda m: f"{self.bode['amplitude']:.6E}".encode()),
             (rf"{bode}:{_mn('VOLTage')}\s+ALL,{_VALUE}", lambda m: self.bode.update(amplitude=self._float(m.group(1)))),
         ]
+        # 書き込みは制約つき(_bode_write)。先に一致させて汎用の書き込みを隠す
+        entries += [
+            (
+                rf"{bode}:{':'.join(_mn_indexed(part) for part in spec.split(':'))}\s+{_VALUE}",
+                lambda m, k=key, t=kind: self._bode_write(k, t, m.group(1)),
+            )
+            for key, spec, kind, _ in _BODE_PROPS
+        ]
         entries += self._prop_entries(bode, _BODE_PROPS, self.bode)
         timebase = rf":?{_mn('TIMebase')}:{_mn('MAIN')}"
         trigger = rf":?{_mn('TRIGger')}"
@@ -2625,6 +2633,25 @@ class FakeScope:
         else:
             value = self._enum(token, kind)  # 列挙(仕様タプル)
         state[key] = value
+        return None
+
+    def _bode_write(self, key: str, kind: object, token: str) -> None:
+        """ボード線図の書き込み。実機実測: 入力と出力が同じchになる書き込みは -222、
+        開始は終了の1/10へ・終了は開始の10倍へエラーなしで丸める。掃引中の曲線の
+        切り替えは拒否する(ガイド3.5.10-11。エラー番号は未確認)。"""
+        state = self.bode
+        before = dict(state)
+        self._prop_write(state, key, kind, token)
+        if key in ("gain", "phase") and before["running"]:
+            state.update(before)
+            self.error_queue.append(EXECUTE_ERROR)
+        elif state["ref_in"] == state["ref_out"]:
+            state.update(before)
+            self.error_queue.append(OUT_OF_RANGE)
+        elif key == "start":
+            state["start"] = min(state["start"], state["stop"] / 10)
+        elif key == "stop":
+            state["stop"] = max(state["stop"], state["start"] * 10)
         return None
 
     # -- 内部: カーソル ---------------------------------------------------

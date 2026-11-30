@@ -1361,7 +1361,10 @@ MVPは Edge トリガのみだった。ガイド3.27には20種があり、**標
 
 ### `configure_bode_plot` — SAFE_WRITE
 
-`sweep_type`(`log` / `linear`)/ `input_channel` / `output_channel`(CH1〜CH4、**同じchは不可**。機器は `-222`)/ `start_hz`(10Hz〜3MHz)/ `stop_hz`(100Hz〜30MHz。開始 < 終了)/ `points_per_decade`(10〜100)/ `amplitude_v`(掃引振幅 0.02〜10V。`:VOLTage ALL,<amp>`)/ `gain_curve` / `phase_curve`(曲線の表示。停止中だけ切り替えられる)。実行はしない。
+`sweep_type`(`log` / `linear`)/ `input_channel` / `output_channel`(CH1〜CH4、**同じchは不可**。機器は `-222`)/ `start_hz`(10Hz〜3MHz)/ `stop_hz`(100Hz〜30MHz。**終了は開始の10倍以上**)/ `points_per_decade`(10〜100)/ `amplitude_v`(掃引振幅 0.02〜10V。`:VOLTage ALL,<amp>`)/ `gain_curve` / `phase_curve`(曲線の表示。停止中だけ切り替えられる。掃引中は送信前に `INVALID_PARAMETER`)。実行はしない。
+
+- 実機実測: 開始と終了が1桁に満たないと、機器は**エラーなしで**開始を終了の1/10へ(終了を書けば開始の10倍へ)丸める。送信前に拒否し、途中で丸められないよう送る順を決める(開始を今の終了より上へ動かすときは終了を先に送る)
+- 入力と出力の入れ替え(CH1/CH2 → CH2/CH1)は、途中で同じchにならないよう出力をいったん空きchへ移してから送る
 
 ### `run_bode_plot` — DANGEROUS_WRITE
 

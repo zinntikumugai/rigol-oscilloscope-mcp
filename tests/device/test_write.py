@@ -3619,6 +3619,26 @@ def test_beeper_round_trip(control: ControlService, driver: ScopeDriver) -> None
 # --------------------------------------------------------------------------
 
 
+def test_bode_settings_are_sent_in_a_safe_order(driver: ScopeDriver) -> None:
+    """設定だけ(実行しない)。終了より上へ開始を動かす・入力と出力を入れ替える、の
+    どちらも途中で機器に丸められたり拒否されたりしない(実機実測: 1桁未満は丸め、
+    同じchは -222)。戻すときも入れ替えになる。"""
+    bode0 = driver.get_bode_plot()
+    assert bode0["running"] is False
+    keep = {k: v for k, v in bode0.items() if k not in ("enabled", "running")}
+    swapped = {"input_channel": bode0["output_channel"], "output_channel": bode0["input_channel"]}
+    try:
+        applied = driver.configure_bode_plot(start_hz=2e6, stop_hz=3e7, **swapped)
+        _report(f"[bode order] applied={applied}")
+        assert applied["start_hz"] == pytest.approx(2e6)
+        assert applied["stop_hz"] == pytest.approx(3e7)
+        assert {k: applied[k] for k in swapped} == swapped
+        assert driver.session.drain_error_queue() == []
+    finally:
+        driver.configure_bode_plot(**keep)
+        assert driver.get_bode_plot() == bode0
+
+
 @requires_afg_output
 @requires_afg_loopback
 def test_bode_plot_runs_and_everything_comes_back(

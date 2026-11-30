@@ -1368,37 +1368,63 @@ class ScopeDriver:
         state["amplitude_v"] = parse_nr3(query(":BODeplot:VOLTage? ALL"))
         return state
 
+    def check_bode_plot(self) -> None:
+        """非対応機種なら UNSUPPORTED_FEATURE(何も送らない。承認より前の確認用)。"""
+        self._require("bode_plot", "the bode plot")
+
     def configure_bode_plot(self, *, amplitude_v: float | None = None, **values: object) -> dict:
         """ボード線図の設定(実行はしない)。検証を全て済ませてから送る。
 
-        実機実測: 入力と出力に同じchは指定できない(-222)。開始 < 終了 も送信前に確かめる。
+        実機実測: 入力と出力が同じchになる書き込みは -222。開始は終了の1/10へ、
+        終了は開始の10倍へエラーなしで丸められる。どちらも途中の状態で起きないよう
+        送る順を決める(入れ替えは空きchを経由する)。
         """
         self._require("bode_plot", "the bode plot")
         plan = self._command_plan(":BODeplot", 0, _BODE_ITEMS, values)
         amplitude = (
             None if amplitude_v is None else _float_in_range(amplitude_v, "amplitude_v", 0.02, 10.0)
         )
-        if plan and ({"input_channel", "output_channel"} & values.keys() or {"start_hz", "stop_hz"} & values.keys()):
-            current = None
-            def value(key: str) -> object:
-                nonlocal current
-                if values.get(key) is not None:
-                    return values[key]
-                if current is None:
-                    current = self.get_bode_plot()
-                return current[key]
-            channel_in = str(value("input_channel")).upper()
-            channel_out = str(value("output_channel")).upper()
-            if channel_in == channel_out:
+        keys = {entry[0] for entry in plan}
+        if keys - {"sweep_type", "points_per_decade"}:
+            current = self.get_bode_plot()
+            if keys & {"gain_curve", "phase_curve"} and current["running"]:
                 raise _invalid(
-                    f"input_channel and output_channel must differ: {channel_in}",
-                    {"input_channel": channel_in, "output_channel": channel_out},
+                    "gain_curve / phase_curve can only change while the sweep is stopped "
+                    "(call stop_bode_plot first)",
+                    {"running": True},
                 )
-            if float(value("start_hz")) >= float(value("stop_hz")):
+            new = {**current, **{key: values[key] for key in keys}}
+            cur_in, cur_out, new_in, new_out = (
+                self._channel_number(str(value))
+                for value in (current["input_channel"], current["output_channel"],
+                              new["input_channel"], new["output_channel"])
+            )
+            if new_in == new_out:
                 raise _invalid(
-                    "start_hz must be below stop_hz",
-                    {"start_hz": value("start_hz"), "stop_hz": value("stop_hz")},
+                    f"input_channel and output_channel must differ: CH{new_in}",
+                    {"input_channel": f"CH{new_in}", "output_channel": f"CH{new_out}"},
                 )
+            if float(new["start_hz"]) * 10 > float(new["stop_hz"]):
+                raise _invalid(
+                    "stop_hz must be at least 10 times start_hz (the scope clamps a narrower span)",
+                    {"start_hz": new["start_hz"], "stop_hz": new["stop_hz"]},
+                )
+            late = set()  # 後ろへ回す項目(安定ソートで順序を保つ)
+            detour = []
+            if new_in == cur_out and new_out == cur_in:
+                # 入れ替え: 出力をいったん空きchへ逃がし、入力 → 出力の順に送る
+                spare = next(
+                    n for n in range(1, self.analog_channels + 1) if n not in (cur_in, cur_out)
+                )
+                detour = self._command_plan(
+                    ":BODeplot", 0, _BODE_ITEMS, {"output_channel": f"CH{spare}"}
+                )
+                late.add("output_channel")
+            elif new_in == cur_out:
+                late.add("input_channel")  # 出力を先に動かす
+            if float(new["start_hz"]) * 10 > float(current["stop_hz"]):
+                late.add("start_hz")  # 終了を先に上げる
+            plan = detour + sorted(plan, key=lambda entry: entry[0] in late)
         applied: dict[str, object] = {
             key: from_scpi(self.session.set_and_verify(set_cmd, query))
             for key, set_cmd, query, from_scpi in plan
@@ -1410,10 +1436,20 @@ class ScopeDriver:
         return applied
 
     def start_bode_plot(self) -> None:
-        """ボード線図を有効にして掃引を始める。**AFG から信号が出る**(承認は上位)。"""
+        """ボード線図を有効にして掃引を始める。**AFG から信号が出る**(承認は上位)。
+
+        掃引を始められなければ有効にしたボード線図を無効へ戻してから失敗を返す。
+        """
         self._require("bode_plot", "the bode plot")
         self.session.write_checked(":BODeplot:ENABle ON")
-        self.session.write_checked(":BODeplot:RUNStop ON")
+        try:
+            self.session.write_checked(":BODeplot:RUNStop ON")
+        except ScopeError:
+            try:
+                self.session.write_checked(":BODeplot:ENABle OFF")
+            except ScopeError:
+                pass  # 元の失敗を返す(後片付けの失敗で上書きしない)
+            raise
 
     def stop_bode_plot(self) -> None:
         """掃引を止めてボード線図を無効にする。"""

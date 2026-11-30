@@ -562,7 +562,7 @@ class ControlService:
         self, driver: ScopeDriver, generation: int, confirm_token: str | None = None
     ) -> dict:
         """ボード線図を実行する(DANGEROUS_WRITE。AFG から信号が出る)。承認を要求する。"""
-        driver.get_bode_plot()  # 非対応機種は承認より前に UNSUPPORTED_FEATURE
+        driver.check_bode_plot()  # 非対応機種は承認より前に UNSUPPORTED_FEATURE(何も送らない)
         self._require_confirmation(
             "run_bode_plot", {}, generation, confirm_token,
             description=_BODE_DESCRIPTION, risk=_BODE_RISK,
