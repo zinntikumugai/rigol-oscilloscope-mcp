@@ -546,6 +546,8 @@ _DISPLAY_PROPS: tuple[tuple[str, str, object, object], ...] = (
     ("ruler_tracking", "MOVE", "bool", False),
     ("color_grade", "COLor", "bool", False),
     ("freeze", "WHOLd", "bool", False),
+)
+
 #: ボード線図(ガイド3.5。issue #102)。既定値は実機の初期応答
 _BODE_PROPS: tuple[tuple[str, str, object, object], ...] = (
     ("enabled", "ENABle", "bool", False),

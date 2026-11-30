@@ -274,6 +274,7 @@ _DISPLAY_ITEMS: tuple[tuple[str, str, object], ...] = (
     ("color_grade", ":COLor", "bool"),
     # 波形の一時停止(フリーズ。3.9.12)
     ("freeze", ":WHOLd", "bool"),
+)
 
 #: ボード線図(ガイド3.5。issue #102)。振幅(`:VOLTage ALL,<amp>`)は引数つきなので別扱い
 _BODE_ITEMS: tuple[tuple[str, str, object], ...] = (
