@@ -301,12 +301,18 @@ def test_failed_read_back_after_start_stops_the_sweep(
     assert scope.bode["enabled"] is False
 
 
-def test_fake_scope_accepts_curve_toggles_while_sweeping(scope: FakeScope) -> None:
-    """**実機実測**: ガイド3.5.10-11 と違い、掃引中でも曲線の表示は No error で切り替わる。"""
+@pytest.mark.parametrize("curve", ["GAINcurve", "PHASEcurve"])
+@pytest.mark.parametrize(("value", "expected"), [("OFF", b"0"), ("ON", b"1")])
+def test_fake_scope_accepts_curve_toggles_while_sweeping(
+    scope: FakeScope, curve: str, value: str, expected: bytes
+) -> None:
+    """**実機実測**: ガイド3.5.10-11 と違い、掃引中でも曲線の表示は No error で切り替わり、
+    掃引も止まらない(GAINcurve / PHASEcurve の OFF / ON の4通り)。"""
     scope.handle(":BODeplot:ENABle ON")
     scope.handle(":BODeplot:RUNStop ON")
-    scope.handle(":BODeplot:GAINcurve:ENABle OFF")
+    scope.handle(f":BODeplot:{curve}:ENABle {'ON' if value == 'OFF' else 'OFF'}")  # 逆の値から
+    scope.handle(f":BODeplot:{curve}:ENABle {value}")
 
     assert scope.handle(":SYSTem:ERRor?").startswith(b"0,")
-    assert scope.handle(":BODeplot:GAINcurve:ENABle?") == b"0"
+    assert scope.handle(f":BODeplot:{curve}:ENABle?") == expected
     assert scope.handle(":BODeplot:RUNStop?") == b"1"  # 掃引は止まらない(実機実測)
