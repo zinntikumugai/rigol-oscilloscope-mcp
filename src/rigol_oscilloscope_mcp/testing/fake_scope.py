@@ -2640,14 +2640,11 @@ class FakeScope:
     def _bode_write(self, key: str, kind: object, token: str) -> None:
         """ボード線図の書き込み。実機実測: 入力と出力が同じchになる書き込みは -222、
         開始は終了の1/10へ・終了は開始の10倍へエラーなしで丸める。掃引中の曲線の
-        切り替えは拒否する(ガイド3.5.10-11。エラー番号は未確認)。"""
+        切り替えは受け付ける(ガイド3.5.10-11 は停止中だけとするが、実機は No error)。"""
         state = self.bode
         before = dict(state)
         self._prop_write(state, key, kind, token)
-        if key in ("gain", "phase") and before["running"]:
-            state.update(before)
-            self.error_queue.append(EXECUTE_ERROR)
-        elif state["ref_in"] == state["ref_out"]:
+        if state["ref_in"] == state["ref_out"]:
             state.update(before)
             self.error_queue.append(OUT_OF_RANGE)
         elif key == "start":

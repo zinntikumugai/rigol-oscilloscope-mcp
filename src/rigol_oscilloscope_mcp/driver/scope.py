@@ -284,7 +284,7 @@ _BODE_ITEMS: tuple[tuple[str, str, object], ...] = (
     ("start_hz", ":STARt", ("frange", 10.0, 3.0e6)),
     ("stop_hz", ":STOP", ("frange", 100.0, 3.0e7)),
     ("points_per_decade", ":POINts", ("int", 10, 100)),
-    # ガイド3.5.10-11: 停止中でなければ切り替えられない(機器が拒否する)
+    # ガイド3.5.10-11 は停止中だけとするが、実機は掃引中でも切り替わる(No error)
     ("gain_curve", ":GAINcurve:ENABle", "bool"),
     ("phase_curve", ":PHASEcurve:ENABle", "bool"),
 )
@@ -1385,8 +1385,8 @@ class ScopeDriver:
         amplitude = (
             None if amplitude_v is None else _float_in_range(amplitude_v, "amplitude_v", 0.02, 10.0)
         )
-        # 掃引中は変えさせない: 承認した信号(振幅・周波数・ch)を承認なしで変えられる
-        # うえ、曲線の切り替えは機器も拒否する(ガイド3.5.10-11)
+        # 掃引中は変えさせない: 承認した信号(振幅・周波数・ch)を承認なしで変えさせない。
+        # 曲線の表示は機器なら掃引中でも切り替わるが、規則を1つにするため同じく拒否する
         if parse_bool(self.session.query(":BODeplot:RUNStop?")):
             raise _invalid(
                 "the bode plot settings can only change while the sweep is stopped "
