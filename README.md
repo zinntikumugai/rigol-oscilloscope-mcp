@@ -27,7 +27,7 @@ GUI自動操作は使わない。
 ## 特徴
 
 - **会話ベースの接続** — 接続先はユーザーが会話で指示するのが基本(`connect(address="...")`)。環境変数のデフォルトは任意のフォールバック
-- **28個のMCP Tool** — 接続 / 識別 / 状態取得 / 測定(Resultビューのクリア含む)/ 波形 / 解析(統計・FFT)/ スクリーンショット / チャンネル・タイムベース・トリガ設定 / Run・Stop・Single・Autoset / シリアルデコード設定・結果取得 / 信号発生(AFG)設定(変調・ARBファイル選択含む)・状態取得・出力制御(出力ONは確認フロー付き)・位相同期。SCPI文字列をLLMに書かせず、意味的Toolのみを公開する
+- **64個のMCP Tool** — 接続 / 識別 / 状態取得 / 測定(統計・ヒストグラム・前提設定)/ 波形 / 解析(統計・FFT・パルス・ノイズ・THD・ジッタ)/ スクリーンショット / チャンネル(追加属性含む)・タイムベース(遅延掃引・XY・ロール)・トリガ(全種別・結合・ノイズ除去)設定 / Run・Stop・Single・強制トリガ・取得モード / MATH演算・カーソル・カウンタ・DVM・リファレンス波形 / イベント検索・Pass/Fail試験 / シリアルデコード / ロジックアナライザ / 波形の録画・再生 / 設定の一括保存・復元 / 表示・ブザー・機器時刻 / 信号発生(AFG)・ボード線図。SCPI文字列をLLMに書かせず、意味的Toolのみを公開する。危険な操作(AFG出力ON・ボード線図の実行・時刻の設定・設定の復元など)は確認フロー付き
 - **4クラスの安全ポリシー + confirmトークン** — 全操作を READ_ONLY / SAFE_WRITE / RESTRICTED_WRITE / DANGEROUS_WRITE に分類。50Ω入力やAuto SetupはホストUI非依存の2段階確認(confirmトークン)を必須とする
 - **スクリーンショット保存** — png / jpg / bmp / webp で指定パスへ保存し、画像そのものもLLMへ返す(書き込み先は許可ルートで制限)
 - **機種プロファイル** — SCPI方言・機能有無・パラメータ範囲を同梱YAMLで宣言し、モデル完全一致(verified) → ファミリ(family) → ガイドベース(guide) → 汎用RIGOL(generic) の順で解決する
@@ -39,10 +39,10 @@ GUI自動操作は使わない。
 GitHubリポジトリからの `uvx` 起動を標準とする。
 
 ```bash
-uvx --from git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.1.4 rigol-oscilloscope-mcp
+uvx --from git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0 rigol-oscilloscope-mcp
 ```
 
-既定でタグ(`@v0.1.4`)にバージョンを固定している。最新の開発版(main)を使う場合は `@v0.1.4` を外す。
+既定でタグ(`@v0.2.0`)にバージョンを固定している。最新の開発版(main)を使う場合は `@v0.2.0` を外す。
 
 ### Claude Code — プラグイン(推奨)
 
@@ -62,7 +62,7 @@ uvx --from git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.1.4 ri
   "mcpServers": {
     "rigol-oscilloscope": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.1.4", "rigol-oscilloscope-mcp"],
+      "args": ["--from", "git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0", "rigol-oscilloscope-mcp"],
       "env": { "RIGOL_MCP_SCREENSHOT_DIR": "~/scope-captures" }
     }
   }
@@ -85,7 +85,7 @@ codex plugin install rigol-oscilloscope
 ```toml
 [mcp_servers.rigol-oscilloscope]
 command = "uvx"
-args = ["--from", "git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.1.4", "rigol-oscilloscope-mcp"]
+args = ["--from", "git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0", "rigol-oscilloscope-mcp"]
 
 [mcp_servers.rigol-oscilloscope.env]
 RIGOL_MCP_SCREENSHOT_DIR = "~/scope-captures"
@@ -139,7 +139,7 @@ RIGOL_MCP_SCREENSHOT_DIR = "~/scope-captures"
 ホスト側のMCP設定や会話フローを、オシロスコープを用意せずに確認できる。
 
 ```bash
-RIGOL_MCP_FAKE=1 uvx --from git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.1.4 rigol-oscilloscope-mcp
+RIGOL_MCP_FAKE=1 uvx --from git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0 rigol-oscilloscope-mcp
 ```
 
 ## 開発
