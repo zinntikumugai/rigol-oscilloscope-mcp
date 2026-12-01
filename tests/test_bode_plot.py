@@ -309,3 +309,4 @@ def test_fake_scope_accepts_curve_toggles_while_sweeping(scope: FakeScope) -> No
 
     assert scope.handle(":SYSTem:ERRor?").startswith(b"0,")
     assert scope.handle(":BODeplot:GAINcurve:ENABle?") == b"0"
+    assert scope.handle(":BODeplot:RUNStop?") == b"1"  # 掃引は止まらない(実機実測)
