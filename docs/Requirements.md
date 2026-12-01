@@ -394,6 +394,24 @@ args = ["--from", "git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v
 RIGOL_MCP_SCREENSHOT_DIR = "~/scope-captures"
 ```
 
+**opencode(`~/.config/opencode/opencode.jsonc`。`opencode mcp add rigol-oscilloscope --global -- uvx --from git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0 rigol-oscilloscope-mcp` でも同じ):**
+
+```jsonc
+{
+  "mcp": {
+    "servers": {
+      "rigol-oscilloscope": {
+        "type": "local",
+        "command": ["uvx", "--from", "git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0", "rigol-oscilloscope-mcp"],
+        "environment": { "RIGOL_MCP_SCREENSHOT_DIR": "~/scope-captures" }
+      }
+    }
+  }
+}
+```
+
+opencode にはMCPサーバーとスキルを束ねるプラグインの仕組みが無いため、スキルは `skills/measurement-workflows` を `~/.config/opencode/skills/` へ置く(opencode は `~/.claude/skills/` / `~/.agents/skills/` も読む)。**opencode CLI での実動作確認は未実施**(公式ドキュメント準拠で記載)
+
 ### 10.3 プラグイン(Claude / Codex)
 
 リポジトリルートをプラグインルートとし、ClaudeとCodexの両プラグインを同梱する。スキル(`skills/`)とMCPサーバー起動定義(10.1の `uvx` 標準形)は両者で共有し、マニフェストのみホストごとに持つ:

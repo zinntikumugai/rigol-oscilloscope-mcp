@@ -1,4 +1,4 @@
-"""Claude / Codex プラグイン同梱物の整合テスト(Requirements.md 10.3 / roadmap.md 6章)。
+"""Claude / Codex プラグイン同梱物と opencode の導入手順の整合テスト(Requirements.md 10.3 / roadmap.md 6章)。
 
 サーバーコードには触れない静的検証のみ: 各プラグインマニフェストが有効で、
 両マニフェストが同じ実体(name / version / MCP起動列 / skills)を指しており、
@@ -66,6 +66,10 @@ def test_manifests_agree():
 
     assert claude["name"] == codex["name"]
     assert claude["version"] == codex["version"] == pyproject["project"]["version"]
+    # 実行時に読める版(rigol_oscilloscope_mcp.__version__)も揃える
+    from rigol_oscilloscope_mcp import __version__
+
+    assert __version__ == pyproject["project"]["version"]
 
     claude_server = claude["mcpServers"]["rigol-oscilloscope"]
     codex_servers = json.loads(CODEX_MCP.read_text(encoding="utf-8"))
@@ -104,3 +108,14 @@ def test_skill_references_real_tools():
     ):
         assert tool in body, f"skill does not mention tool {tool}"
         assert tool in TOOL_CLASSES
+
+
+def test_opencode_instructions_match_the_plugin_launch():
+    """opencode はプラグインの仕組みが無く README の手順で入れる。その起動列が
+    プラグインと同じ(版の固定を含む)であることを固定する(版上げ時の更新漏れガード)。"""
+    server = json.loads(MANIFEST.read_text(encoding="utf-8"))["mcpServers"]["rigol-oscilloscope"]
+    launch = [server["command"], *server["args"]]
+    for doc in ("README.md", "docs/Requirements.md"):
+        text = (REPO_ROOT / doc).read_text(encoding="utf-8")
+        assert f"opencode mcp add rigol-oscilloscope --global -- {' '.join(launch)}" in text, doc
+        assert f'"command": {json.dumps(launch)}' in text, doc

@@ -91,6 +91,35 @@ args = ["--from", "git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v
 RIGOL_MCP_SCREENSHOT_DIR = "~/scope-captures"
 ```
 
+### opencode
+
+opencode にはMCPサーバーとスキルをまとめて入れるプラグインの仕組みが無いので、2つを別々に入れる。
+
+MCPサーバーは `opencode mcp add` で登録する(`--global` で全プロジェクト):
+
+```bash
+opencode mcp add rigol-oscilloscope --global -- uvx --from git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0 rigol-oscilloscope-mcp
+```
+
+設定ファイル(`~/.config/opencode/opencode.jsonc`。プロジェクト単位なら `opencode.jsonc`)に直接書く場合:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "rigol-oscilloscope": {
+        "type": "local",
+        "command": ["uvx", "--from", "git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0", "rigol-oscilloscope-mcp"],
+        "environment": { "RIGOL_MCP_SCREENSHOT_DIR": "~/scope-captures" }
+      }
+    }
+  }
+}
+```
+
+測定ワークフロースキルは、`skills/measurement-workflows` を `~/.config/opencode/skills/` へコピーする。opencode は `~/.claude/skills/` と `~/.agents/skills/` も読むので、Claude Code / Codex 用に入れたスキルがあればそのまま使われる。
+
 ### ローカルのcloneから起動する場合
 
 リポジトリを手元にcloneして開発版を使うときは、`uv run --directory` で起動する。
