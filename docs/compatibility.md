@@ -26,7 +26,7 @@
 
 ## MHO900シリーズ(MHO98 ほか)
 
-**プロファイル:** `mho98`(confidence: **verified**)— 全28 Tool対応
+**プロファイル:** `mho98`(confidence: **verified**)— 全64 Tool対応(v0.2.0)
 **ガイド:** [MHO900 Programming Guide](https://www.rigol.com/dam/global/downloads/brochures/en/program-guide/oscilloscopes/MHO900-ProgrammingGuide.pdf)
 **実機検証:** [verification/](verification/) 一式(MHO98、firmware 00.01.00)
 
@@ -36,11 +36,19 @@
 | スクリーンショット | ✅ | ○ | `:DISPlay:DATA?`(引数なしでPNG) |
 | 測定10種 / Resultビュークリア | ✅ | ○ | クリアは `:MEASure:DELete` |
 | Autoset | ✅ | ○ | `:AUToset`(サブツリーを読み取りプローブで確認) |
-| シリアルデコード(標準6種) | ✅ | ○ | `:BUS<n>`×4。opt4種(I2S/FlexRay/M1553/CAN-FD)は未実装 |
+| シリアルデコード(標準6種+I2S / FlexRay / MIL-STD-1553・CAN-FD) | ✅ | ○ | `:BUS<n>`×4。オプション種別は導入済みのときだけ使う(#74・#69) |
 | オプション照会 | ✅ | ○ | `:SYSTem:OPTion:STATus?` |
 | AFG(2ch・13波形・変調AM/FM/PM・ARB選択・位相同期) | ✅ | ○ | 出力ONはDANGEROUS_WRITE |
 | 入力50Ω | ✅ | ○ | RESTRICTED_WRITE(confirm必須) |
-| Logic Analyzer | ❌ | ○ | 機器はD0-D15搭載、サーバー側未実装 |
+| Logic Analyzer | ✅ | ○ | D0-D15 の表示・しきい値・ラベル(#86)。測定・トリガ・デコードのソースに使える。デジタル波形の点列は機器から読めない |
+| MATH演算・カーソル・カウンタ・DVM・ヒストグラム・リファレンス波形 | ✅ | ○ | M1〜M3 |
+| 測定の前提設定・統計 / トリガ全種別・結合・ノイズ除去・ビデオ | ✅ | ○ | M4・M5、#99・#100 |
+| 取得モード・強制トリガ・メモリ深さ・水平軸の拡張・チャンネルの追加属性 | ✅ | ○ | M6、#66〜#68 |
+| イベント検索・Pass/Fail試験 | ✅ | ○ | M7。検索結果へのナビゲーション(`:NAVigate`)は実機で常に `-200` のため見送り(#103) |
+| 波形の録画・再生 | ✅ | ○ | 録ったフレームを選ぶと波形の読み出しがそのフレームを返す(#97) |
+| 設定の一括保存・復元 | ✅ | ○ | 復元は確認フロー付き(#72) |
+| 表示・ブザー・機器時刻(取得・設定) | ✅ | ○ | 時刻の設定は確認フロー付き(#10・#54・#101・#104) |
+| ボード線図 | ✅ | ○ | 実行は確認フロー付き。結果は画面のみ(数値で読むクエリが無い)(#102) |
 
 ## DHO800シリーズ(DHO802 / 804 / 812 / 814)
 
