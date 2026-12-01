@@ -190,7 +190,7 @@ def test_fake_scope_refuses_the_same_channel(scope: FakeScope) -> None:
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"gain_curve": False},  # ガイド3.5.10-11: 掃引中は切り替えられない
+        {"gain_curve": False},  # 機器は受け付けるが、掃引中の設定変更は一律に拒否する
         {"phase_curve": False},
         {"amplitude_v": 10},  # 承認した掃引の信号を承認なしで変えさせない
         {"start_hz": 1000},
@@ -299,3 +299,13 @@ def test_failed_read_back_after_start_stops_the_sweep(
 
     assert scope.bode["running"] is False
     assert scope.bode["enabled"] is False
+
+
+def test_fake_scope_accepts_curve_toggles_while_sweeping(scope: FakeScope) -> None:
+    """**実機実測**: ガイド3.5.10-11 と違い、掃引中でも曲線の表示は No error で切り替わる。"""
+    scope.handle(":BODeplot:ENABle ON")
+    scope.handle(":BODeplot:RUNStop ON")
+    scope.handle(":BODeplot:GAINcurve:ENABle OFF")
+
+    assert scope.handle(":SYSTem:ERRor?").startswith(b"0,")
+    assert scope.handle(":BODeplot:GAINcurve:ENABle?") == b"0"
