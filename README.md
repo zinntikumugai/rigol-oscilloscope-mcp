@@ -118,6 +118,8 @@ opencode mcp add rigol-oscilloscope --global -- uvx --from git+https://github.co
 }
 ```
 
+`mcp.servers` は現行の形。古い opencode(`servers` を知らない版)では `servers` の段を外し、`mcp` の直下にサーバー名を置く(現行版でも非推奨ながら読める)。
+
 測定ワークフロースキルは、`skills/measurement-workflows` を `~/.config/opencode/skills/` へコピーする。opencode は `~/.claude/skills/` と `~/.agents/skills/` も読むので、Claude Code / Codex 用に入れたスキルがあればそのまま使われる。
 
 ### ローカルのcloneから起動する場合

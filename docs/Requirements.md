@@ -410,7 +410,7 @@ RIGOL_MCP_SCREENSHOT_DIR = "~/scope-captures"
 }
 ```
 
-opencode にはMCPサーバーとスキルを束ねるプラグインの仕組みが無いため、スキルは `skills/measurement-workflows` を `~/.config/opencode/skills/` へ置く(opencode は `~/.claude/skills/` / `~/.agents/skills/` も読む)。**opencode CLI での実動作確認は未実施**(公式ドキュメント準拠で記載)
+`mcp.servers` は現行の形。古い opencode(`servers` を知らない版)では `servers` の段を外し、`mcp` の直下にサーバー名を置く(現行版でも非推奨ながら読める)。opencode にはMCPサーバーとスキルを束ねるプラグインの仕組みが無いため、スキルは `skills/measurement-workflows` を `~/.config/opencode/skills/` へ置く(opencode は `~/.claude/skills/` / `~/.agents/skills/` も読む)。**opencode CLI での実動作確認は未実施**(公式ドキュメント準拠で記載)
 
 ### 10.3 プラグイン(Claude / Codex)
 
