@@ -31,6 +31,7 @@ Issues = "https://github.com/zinntikumugai/rigol-oscilloscope-mcp/issues"
 
 [project.scripts]
 rigol-oscilloscope-mcp = "rigol_oscilloscope_mcp.__main__:main"
+rigol-muse = "rigol_oscilloscope_mcp.muse_cli:main"
 
 [dependency-groups]
 dev = ["pytest"]
