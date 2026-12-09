@@ -296,7 +296,8 @@ def call_tool(session: CliSession, tool: str, args: dict | None = None) -> dict:
     未知の Tool 名・未対応 Tool・引数の過不足は ScopeError
     (INVALID_PARAMETER)にする。機器由来の ScopeError はそのまま伝播する。
     """
-    args = args or {}
+    if args is None:
+        args = {}
     if not isinstance(args, dict):
         raise ScopeError(
             ErrorCode.INVALID_PARAMETER,

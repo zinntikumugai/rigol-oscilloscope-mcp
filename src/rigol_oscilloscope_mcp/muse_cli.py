@@ -15,6 +15,7 @@ MCP サーバー(server.py)がプロセス内に接続状態と confirm トー�
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import signal
@@ -94,11 +95,19 @@ def _cmd_call(session: CliSession, args: argparse.Namespace) -> dict:
             f"--args is not valid JSON: {exc}",
             {"tool": args.tool},
         ) from exc
+    if not isinstance(tool_args, dict):
+        # JSON の null は Python の None になり、call_tool の「引数省略」と
+        # 区別できない。CLI の契約(--args は JSON オブジェクト)としてここで弾く
+        raise ScopeError(
+            ErrorCode.INVALID_PARAMETER,
+            "--args must be a JSON object",
+            {"tool": args.tool},
+        )
     return call_tool(session, args.tool, tool_args)
 
 
 def _cmd_inspect(session: CliSession, args: argparse.Namespace) -> dict:
-    sections = args.sections.split(",") if args.sections else None
+    sections = _split_list(args.sections) if args.sections else None
     return {
         "connection": session.scope_identify(),
         "capabilities": session.get_capabilities(),
@@ -166,20 +175,28 @@ def execute(
     """
     parser = _build_parser()
     try:
-        args = parser.parse_args(argv)
+        # argparse は --help の本文を stdout へ書く。stdout は結果 JSON 専用
+        # という契約を守るため、パース中だけ stdout を stderr へ逃がす
+        with contextlib.redirect_stdout(sys.stderr):
+            args = parser.parse_args(argv)
     except SystemExit as exc:  # argparse の usage エラー / --help
-        return (0 if exc.code == 0 else 1), {
+        if exc.code == 0:  # --help は正常終了でありエラーではない
+            return 0, {
+                "help": True,
+                "message": "help text was written to stderr",
+            }
+        return 1, {
             "error": True,
             "code": "INVALID_PARAMETER",
             "message": "command line parse failed (see stderr)",
             "detail": {},
         }
 
-    resolved_config = config if config is not None else load_config()
-    resolved_manager = manager if manager is not None else _build_manager(resolved_config)
-    session = CliSession(resolved_config, resolved_manager)
+    resolved_manager: ConnectionManager | None = manager
+    session: CliSession | None = None
 
     def work() -> dict:
+        assert resolved_manager is not None and session is not None
         resolved_manager.connect(
             address=args.address, transport=args.transport, port=args.port
         )
@@ -189,12 +206,20 @@ def execute(
             resolved_manager.disconnect()
 
     try:
+        # 設定解決・マネージャ構築もエラーハンドリングの内側に置く。
+        # 環境変数の不正値などで ScopeError がここから漏れると、機械可読
+        # JSON でなく traceback が出てしまうため
+        resolved_config = config if config is not None else load_config()
+        if resolved_manager is None:
+            resolved_manager = _build_manager(resolved_config)
+        session = CliSession(resolved_config, resolved_manager)
         result = _run_with_timeout(args.timeout_s, work)
     except _OverallTimeout:
-        try:
-            resolved_manager.disconnect()
-        except Exception:  # noqa: BLE001 - 後始末の失敗で結果を上書きしない
-            pass
+        if resolved_manager is not None:
+            try:
+                resolved_manager.disconnect()
+            except Exception:  # noqa: BLE001 - 後始末の失敗で結果を上書きしない
+                pass
         return 1, {
             "error": True,
             "code": "TIMEOUT",

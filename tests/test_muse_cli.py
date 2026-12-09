@@ -109,6 +109,19 @@ def test_call_bad_json_args(manager: ConnectionManager, config: Config) -> None:
     assert result["code"] == "INVALID_PARAMETER"
 
 
+@pytest.mark.parametrize("raw", ["[]", "null", "false", "0", '"text"', "[1]"])
+def test_call_non_object_args_rejected(
+    manager: ConnectionManager, config: Config, raw: str
+) -> None:
+    """--args は JSON オブジェクト必須。falsey な非オブジェクトも拒否する。"""
+    code, result = run_cli(
+        manager, config, "call", "scope_identify", "--args", raw
+    )
+    assert code == 1
+    assert result["error"] is True
+    assert result["code"] == "INVALID_PARAMETER"
+
+
 def test_call_bad_argument_name(manager: ConnectionManager, config: Config) -> None:
     code, result = run_cli(
         manager, config, "call", "get_channel", "--args", '{"ch": "CH1"}'
@@ -128,6 +141,18 @@ def test_inspect(manager: ConnectionManager, config: Config) -> None:
     assert result["connection"]["connected"] is True
     assert result["capabilities"]["profile"]["name"] == "mho98"
     assert "channels" in result["state"]
+
+
+def test_inspect_sections_with_spaces(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """--sections は他のカンマ区切りオプション同様に空白を許容する。"""
+    code, result = run_cli(
+        manager, config, "inspect", "--sections", "channels, trigger"
+    )
+    assert code == 0
+    assert "trigger" in result["state"]
+    assert "timebase" not in result["state"]
 
 
 def test_measure_command(manager: ConnectionManager, config: Config) -> None:
@@ -162,6 +187,32 @@ def test_disconnect_after_run(manager: ConnectionManager, config: Config) -> Non
     code, _ = run_cli(manager, config, "call", "scope_identify")
     assert code == 0
     assert manager.status().connected is False
+
+
+# --------------------------------------------------------------------------
+# CLI 枠組み(引数パース・設定解決のエラーも JSON 契約を守る)
+# --------------------------------------------------------------------------
+
+
+def test_help_is_not_an_error_and_stdout_stays_json(capsys) -> None:
+    """--help はエラー扱いにせず、stdout は JSON 1つだけ(ヘルプ本文は stderr)。"""
+    from rigol_oscilloscope_mcp.muse_cli import main
+
+    code = main(["--help"])
+    captured = capsys.readouterr()
+    assert code == 0
+    payload = json.loads(captured.out)
+    assert payload.get("error") is not True
+    assert "usage" in captured.err.lower()
+
+
+def test_invalid_env_config_returns_json_error(monkeypatch) -> None:
+    """環境変数の設定値が不正でも traceback でなく機械可読エラーを返す。"""
+    monkeypatch.setenv("RIGOL_MCP_TIMEOUT_S", "not-a-number")
+    code, result = execute(["--address", ADDRESS, "call", "scope_identify"])
+    assert code == 1
+    assert result["error"] is True
+    assert result["code"] == "INVALID_PARAMETER"
 
 
 # --------------------------------------------------------------------------
