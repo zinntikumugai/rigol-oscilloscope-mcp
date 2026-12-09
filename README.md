@@ -33,16 +33,17 @@ GUI自動操作は使わない。
 - **機種プロファイル** — SCPI方言・機能有無・パラメータ範囲を同梱YAMLで宣言し、モデル完全一致(verified) → ファミリ(family) → ガイドベース(guide) → 汎用RIGOL(generic) の順で解決する
 - **requested / applied の両値返却** — 機器が設定値をスナップするかは機種依存のため、要求値とread-back値を両方返す
 - **監査ログ** — 書き込み操作を Before / Action / After 付きでJSONLに記録する
+- **Muse 向け CLI `rigol-muse`** — MCPサーバーを常駐できない実行環境向けの第2の入口。同じ安全ポリシー・監査のまま、複合コマンド(inspect / measure / capture / setup / acquire / restore-point / afg)を1実行=1接続で完結させる(→ [docs/muse-integration.md](docs/muse-integration.md)。要・踏み台環境)
 
 ## インストール・起動
 
 GitHubリポジトリからの `uvx` 起動を標準とする。
 
 ```bash
-uvx --from git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0 rigol-oscilloscope-mcp
+uvx --from git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.1 rigol-oscilloscope-mcp
 ```
 
-既定でタグ(`@v0.2.0`)にバージョンを固定している。最新の開発版(main)を使う場合は `@v0.2.0` を外す。
+既定でタグ(`@v0.2.1`)にバージョンを固定している。最新の開発版(main)を使う場合は `@v0.2.1` を外す。
 
 ### Claude Code — プラグイン(推奨)
 
@@ -62,7 +63,7 @@ uvx --from git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0 ri
   "mcpServers": {
     "rigol-oscilloscope": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0", "rigol-oscilloscope-mcp"],
+      "args": ["--from", "git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.1", "rigol-oscilloscope-mcp"],
       "env": { "RIGOL_MCP_SCREENSHOT_DIR": "~/scope-captures" }
     }
   }
@@ -85,7 +86,7 @@ codex plugin install rigol-oscilloscope
 ```toml
 [mcp_servers.rigol-oscilloscope]
 command = "uvx"
-args = ["--from", "git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0", "rigol-oscilloscope-mcp"]
+args = ["--from", "git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.1", "rigol-oscilloscope-mcp"]
 
 [mcp_servers.rigol-oscilloscope.env]
 RIGOL_MCP_SCREENSHOT_DIR = "~/scope-captures"
@@ -98,7 +99,7 @@ opencode にはMCPサーバーとスキルをまとめて入れるプラグイ�
 MCPサーバーは `opencode mcp add` で登録する(`--global` で全プロジェクト):
 
 ```bash
-opencode mcp add rigol-oscilloscope --global -- uvx --from git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0 rigol-oscilloscope-mcp
+opencode mcp add rigol-oscilloscope --global -- uvx --from git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.1 rigol-oscilloscope-mcp
 ```
 
 設定ファイル(`~/.config/opencode/opencode.jsonc`。プロジェクト単位なら `opencode.jsonc`)に直接書く場合:
@@ -110,7 +111,7 @@ opencode mcp add rigol-oscilloscope --global -- uvx --from git+https://github.co
     "servers": {
       "rigol-oscilloscope": {
         "type": "local",
-        "command": ["uvx", "--from", "git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0", "rigol-oscilloscope-mcp"],
+        "command": ["uvx", "--from", "git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.1", "rigol-oscilloscope-mcp"],
         "environment": { "RIGOL_MCP_SCREENSHOT_DIR": "~/scope-captures" }
       }
     }
@@ -170,7 +171,7 @@ opencode mcp add rigol-oscilloscope --global -- uvx --from git+https://github.co
 ホスト側のMCP設定や会話フローを、オシロスコープを用意せずに確認できる。
 
 ```bash
-RIGOL_MCP_FAKE=1 uvx --from git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.0 rigol-oscilloscope-mcp
+RIGOL_MCP_FAKE=1 uvx --from git+https://github.com/zinntikumugai/rigol-oscilloscope-mcp@v0.2.1 rigol-oscilloscope-mcp
 ```
 
 ## 開発
