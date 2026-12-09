@@ -43,7 +43,7 @@ from .driver.scope import (
 from .errors import ErrorCode, ScopeError
 from .safety import AuditLogger, ConfirmTokenStore, OperationClass, classify
 from .service import ConnectionManager, ConnectionStatus, ControlService
-from .service.control import _is_restricted_impedance
+from .service.control import _is_restricted_impedance, _specified
 
 
 def profile_dict(name: str | None, confidence: str | None) -> dict | None:
@@ -158,16 +158,27 @@ _EMPTY_REQUEST_TOOLS = frozenset(
 )
 
 
+#: ControlService の各 configure が `_specified` に渡す actions 引数の
+#: 対応。actions のキー(settings 等の「一発動作」)は、False や空の
+#: dict/list には意味が無いため、共通層は「指定した」と数えない。
+#: 静的検証も `_specified` 自体で数えて意味論を揃える(空の
+#: trigger.settings だけの setup が検証を通過し、退避まで作った後に
+#: configure_trigger で失敗する、という不整合を防ぐ)
+_EMPTY_REQUEST_ACTIONS: dict[str, tuple[str, ...]] = {
+    "configure_trigger": ("settings",),
+}
+
+
 def _check_not_empty_request(tool: str, args: dict) -> None:
     if tool not in _EMPTY_REQUEST_TOOLS:
         return
     # configure_channel の channel は対象指定であって変更項目ではない
-    specified = [
-        key
+    values = {
+        key: value
         for key, value in args.items()
-        if value is not None and not (tool == "configure_channel" and key == "channel")
-    ]
-    if not specified:
+        if not (tool == "configure_channel" and key == "channel")
+    }
+    if not _specified(values, actions=_EMPTY_REQUEST_ACTIONS.get(tool, ())):
         raise ScopeError(
             ErrorCode.INVALID_PARAMETER,
             f"No item to change was specified for tool {tool!r}",

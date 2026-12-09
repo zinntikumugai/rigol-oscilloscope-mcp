@@ -665,6 +665,44 @@ def test_setup_invalid_trigger_value_rejected_before_any_change(
     assert list(config.screenshot_dir.glob("*.stp")) == []
 
 
+def test_setup_empty_trigger_settings_rejected_before_any_change(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """`trigger.settings` が空 dict だけの setup は「変更項目なし」。
+
+    共通層の _specified は actions キー(settings)の空の値を指定扱い
+    しない。静的検証の意味論がずれると、検証を通過して退避まで作った
+    後に configure_trigger で失敗する。退避ファイルが作られず、トリガ
+    状態も変わらないこと。
+    """
+    code, before = run_cli(manager, config, "call", "get_trigger")
+    assert code == 0
+
+    spec = {"trigger": {"settings": {}}}
+    code, result = run_cli(manager, config, "setup", "--set", json.dumps(spec))
+    assert code == 1
+    assert result["code"] == "INVALID_PARAMETER"
+
+    code, after = run_cli(manager, config, "call", "get_trigger")
+    assert code == 0
+    assert after == before
+    assert list(config.screenshot_dir.glob("*.stp")) == []
+
+
+def test_setup_trigger_with_empty_settings_and_real_item_applies(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """空の settings があっても、実項目があれば setup は通常どおり適用する。
+
+    空 settings は「指定なし」として落ちるだけで、セクション全体が
+    弾かれるわけではない(共通層の _specified と同じ意味論)。
+    """
+    spec = {"trigger": {"type": "edge", "settings": {}, "level_v": 0.25}}
+    code, result = run_cli(manager, config, "setup", "--set", json.dumps(spec))
+    assert code == 0, result
+    assert result["after"]["trigger"]["level_v"] == 0.25
+
+
 def test_setup_invalid_channel_value_rejected_before_any_change(
     manager: ConnectionManager, config: Config
 ) -> None:
