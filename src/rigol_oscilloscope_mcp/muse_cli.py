@@ -9,7 +9,9 @@ MCP サーバー(server.py)がプロセス内に接続状態と confirm トー�
 終了コード:
 - 0: 正常
 - 1: 機器・パラメータ等のエラー(結果 JSON に機械可読エラーを含む)
-- 2: 承認不足(後続 PR で導入する RESTRICTED / DANGEROUS 用。本 PR では未使用)
+- 2: 承認不足(RESTRICTED / DANGEROUS な操作に承認フラグ
+  --allow-restricted / --allow-dangerous が無い。SCPI は1バイトも
+  送っておらず、その旨を結果 JSON の detail.scpi_sent=false で明示する)
 
 機器は単一セッション前提なので、実行全体をホスト上のロックファイルで
 直列化する(flock)。ロックが取れなければ待たずに SCOPE_BUSY を返す
@@ -32,15 +34,19 @@ from pathlib import Path
 from typing import Any
 
 from .cli_dispatch import (
+    APPROVAL_REQUIRED,
+    Approval,
     CliSession,
+    _CliAuditLogger,
     call_tool,
+    check_approval,
     validate_setup_values,
     validate_static_call,
     validate_tool_args,
 )
+from .safety import OperationClass
 from .config import Config, load_config
 from .errors import ErrorCode, ScopeError
-from .safety import AuditLogger
 from .service import ConnectionManager
 
 # 実機なしで試すためのフラグ(server.py の FAKE_ENV_VAR と同じ環境変数)
@@ -107,8 +113,14 @@ def _fake_transport_factory() -> Callable[[str, str, int, float], Any]:
     return factory
 
 
-def _build_manager(config: Config) -> ConnectionManager:
-    audit = AuditLogger(config.audit_log)
+def _build_manager(
+    config: Config, approval: Approval | None = None
+) -> ConnectionManager:
+    # 接続自体の監査にも via を付ける(書き込み系は CliSession 側の
+    # ControlService が同じ流儀で付与する)
+    audit = _CliAuditLogger(
+        config.audit_log, approval if approval is not None else Approval()
+    )
     factory = _fake_transport_factory() if _fake_enabled() else None
     return ConnectionManager(config, transport_factory=factory, audit=audit)
 
@@ -226,6 +238,56 @@ def _cmd_capture(session: CliSession, args: argparse.Namespace) -> dict:
             max_points=args.max_points,
         )
         result["analysis_note"] = _ANALYSIS_NOTE
+    return result
+
+
+#: afg 複合コマンドの設定項目(CliSession.configure_afg の引数名に対応)
+_AFG_CONFIGURE_KEYS = (
+    "waveform",
+    "frequency_hz",
+    "amplitude_vpp",
+    "offset_v",
+    "phase_deg",
+    "duty_percent",
+    "symmetry_percent",
+    "impedance",
+)
+
+
+def _afg_configure_args(args: argparse.Namespace) -> dict:
+    """afg の設定項目(指定されたものだけ)を configure_afg の引数にする。"""
+    configure = {
+        key: getattr(args, key) for key in _AFG_CONFIGURE_KEYS
+    }
+    return {
+        "channel": args.channel,
+        **{key: value for key, value in configure.items() if value is not None},
+    }
+
+
+def _cmd_afg(session: CliSession, args: argparse.Namespace) -> dict:
+    """AFG の設定 → 状態確認 →(承認時のみ)出力 ON/OFF を1接続で行う。
+
+    設定(configure_afg)は SAFE_WRITE、出力 ON(enable_afg)は
+    DANGEROUS_WRITE で --allow-dangerous が要る(承認判定は dispatch 層が
+    接続前に済ませてあり、call_tool でも再確認する)。出力 OFF
+    (disable_afg)は安全方向なので承認なしで実行できる。
+    """
+    result: dict[str, Any] = {"channel": args.channel}
+    configure = _afg_configure_args(args)
+    if len(configure) > 1:  # channel 以外に指定がある場合だけ設定する
+        result["configure"] = call_tool(session, "configure_afg", configure)
+    result["state"] = session.get_afg_state(args.channel)
+    if args.output == "on":
+        result["output"] = call_tool(
+            session, "enable_afg", {"channel": args.channel}
+        )
+        result["state"] = session.get_afg_state(args.channel)
+    elif args.output == "off":
+        result["output"] = call_tool(
+            session, "disable_afg", {"channel": args.channel}
+        )
+        result["state"] = session.get_afg_state(args.channel)
     return result
 
 
@@ -347,6 +409,7 @@ _COMMANDS: dict[str, Callable[[CliSession, argparse.Namespace], dict]] = {
     "setup": _cmd_setup,
     "acquire": _cmd_acquire,
     "restore-point": _cmd_restore_point,
+    "afg": _cmd_afg,
 }
 
 
@@ -361,6 +424,7 @@ def _prevalidate(args: argparse.Namespace, session: CliSession) -> None:
     - call: --args の JSON 読みと静的検証(Tool の有無・承認クラス・
       引数名/必須/型/昇格)
     - setup: --set の読みとセクション単位の静的検証
+    - afg: 設定項目の静的検証と、出力 ON の承認判定
 
     不正な呼び出しが、機器を掴んでから失敗したり、他実行中だと
     INVALID_PARAMETER でなく SCOPE_BUSY に化けたりしないようにする。
@@ -370,10 +434,23 @@ def _prevalidate(args: argparse.Namespace, session: CliSession) -> None:
     """
     if args.command == "call":
         tool_args = _parse_call_args(args)
-        validate_static_call(args.tool, tool_args)
+        validate_static_call(args.tool, tool_args, session.approval)
         args.parsed_tool_args = tool_args
     elif args.command == "setup":
         args.setup_plan = _parse_setup_plan(session, args)
+    elif args.command == "afg":
+        # 設定項目の静的検証と、出力 ON の承認判定を接続前に済ませる
+        # (承認が無いのに接続してから enable_afg で失敗する、という
+        # 中途半端な実行にしない)
+        configure = _afg_configure_args(args)
+        if len(configure) > 1:
+            validate_tool_args(session, "configure_afg", configure)
+        if args.output == "on":
+            check_approval(
+                "enable_afg",
+                OperationClass.DANGEROUS_WRITE,
+                session.approval,
+            )
 
 
 def execute(
@@ -445,9 +522,15 @@ def execute(
         # 環境変数の不正値などで ScopeError がここから漏れると、機械可読
         # JSON でなく traceback が出てしまうため
         resolved_config = config if config is not None else load_config()
+        # 承認フラグはこの実行にだけ効く。会話での明示承認を受けた
+        # 呼び出し側が付けるもので、定数や設定では与えない
+        approval = Approval(
+            allow_restricted=args.allow_restricted,
+            allow_dangerous=args.allow_dangerous,
+        )
         if resolved_manager is None:
-            resolved_manager = _build_manager(resolved_config)
-        session = CliSession(resolved_config, resolved_manager)
+            resolved_manager = _build_manager(resolved_config, approval)
+        session = CliSession(resolved_config, resolved_manager, approval)
         # 静的に検証できるものはロック取得・接続の前に済ませる
         # (不正な呼び出しが機器を占有したり SCOPE_BUSY に化けたりしない)
         _prevalidate(args, session)
@@ -471,6 +554,11 @@ def execute(
             "detail": {"timeout_s": args.timeout_s},
         }
     except ScopeError as exc:
+        if exc.code == APPROVAL_REQUIRED:
+            # 承認不足は専用の終了コード 2。承認判定は静的検証の段階
+            # (接続前)か、遅くとも SCPI 送信前に行われるため、この時点で
+            # 機器へは何も送られていない(detail.scpi_sent=false がそれを明示)
+            return 2, {"error": True, **exc.to_dict()}
         return 1, {"error": True, **exc.to_dict()}
     except Exception as exc:  # noqa: BLE001 - CLI は例外を漏らさず機械可読に返す
         return 1, {
@@ -491,6 +579,19 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--address", help="device IP address / VISA resource")
     parser.add_argument("--transport", choices=["lan", "usb"], help="transport")
     parser.add_argument("--port", type=int, help="LAN SCPI port")
+    parser.add_argument(
+        "--allow-restricted",
+        action="store_true",
+        help="allow RESTRICTED_WRITE operations in this run only "
+        "(requires explicit user approval in the conversation)",
+    )
+    parser.add_argument(
+        "--allow-dangerous",
+        action="store_true",
+        help="allow DANGEROUS_WRITE operations in this run only "
+        "(requires explicit user approval in the conversation; "
+        "raw_scpi stays disabled)",
+    )
     parser.add_argument(
         "--timeout-s",
         type=float,
@@ -573,6 +674,27 @@ def _build_parser() -> argparse.ArgumentParser:
         type=float,
         help="for single / force_trigger: wait up to this many seconds "
         "for the acquisition to complete",
+    )
+
+    p_afg = sub.add_parser(
+        "afg",
+        help="configure the function generator, read its state and "
+        "(only with --allow-dangerous) turn the output on, in one run",
+    )
+    p_afg.add_argument("--channel", type=int, default=1)
+    p_afg.add_argument("--waveform", help="sine / square / ramp / pulse / noise / dc / arb ...")
+    p_afg.add_argument("--frequency-hz", type=float)
+    p_afg.add_argument("--amplitude-vpp", type=float)
+    p_afg.add_argument("--offset-v", type=float)
+    p_afg.add_argument("--phase-deg", type=float)
+    p_afg.add_argument("--duty-percent", type=float)
+    p_afg.add_argument("--symmetry-percent", type=float)
+    p_afg.add_argument("--impedance", help="output impedance (e.g. highz / 50)")
+    p_afg.add_argument(
+        "--output",
+        choices=["on", "off"],
+        help="on = enable_afg (DANGEROUS: needs --allow-dangerous); "
+        "off = disable_afg (safe direction, no approval needed)",
     )
 
     p_restore = sub.add_parser(

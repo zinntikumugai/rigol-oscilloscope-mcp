@@ -1,19 +1,23 @@
-"""Muse CLI 用の Tool ディスパッチ(READ_ONLY + SAFE_WRITE Tool)。
+"""Muse CLI 用の Tool ディスパッチ(全操作クラス)。
 
 MCP サーバー(server.py)の Tool 本体は service / driver 層への薄い委譲なので、
 本モジュールは同じ委譲を CLI から呼べる形に写した対応表を持つ。MCP SDK には
 依存しない(server.py の関数を import しない。設計: docs/muse-integration.md)。
 
-対応範囲は段階的に広げる:
-- PR-1: READ_ONLY Tool
-- PR-2(本モジュール): SAFE_WRITE Tool を追加。書き込みは MCP と同じ
-  ControlService を通すため、範囲検証・requested/applied の read-back・
+対応範囲:
+- READ_ONLY / SAFE_WRITE Tool はそのまま dispatch する。書き込みは MCP と
+  同じ ControlService を通すため、範囲検証・requested/applied の read-back・
   監査は共通層の実装がそのまま効く
-- RESTRICTED / DANGEROUS Tool は PR-3(承認フラグ)までは未対応とし、
-  `call_tool` が INVALID_PARAMETER で明示する(黙って成功扱いにしない)。
-  `raw_scpi` は CLI では恒久的に無効で、dispatch 表に載せない。
-  引数依存の昇格(例: `configure_channel` の impedance="50" は
-  RESTRICTED_WRITE へ昇格)も、SCPI を送る前にここで弾く
+- RESTRICTED_WRITE / DANGEROUS_WRITE Tool は承認フラグ(`Approval`)が
+  ある場合にのみ dispatch する。フラグが無ければ、SCPI を1バイトも
+  送る前に `APPROVAL_REQUIRED` で拒否する(終了コード 2 は muse_cli 側が
+  付ける)。引数依存の昇格(例: `configure_channel` の impedance="50" は
+  RESTRICTED_WRITE へ昇格)も同じ承認判定を通す
+- 承認を経た実行は、共通層の confirm トークン発行→消費を同一プロセス内で
+  完結させる(トークンはプロセス外へ出ない)。監査には `via: muse-cli` と
+  承認フラグ使用の事実を付与する
+- `raw_scpi` は CLI では恒久的に無効で、承認フラグでも開かない
+  (dispatch 表に載せない)
   対応漏れの検出は tests/test_cli_parity.py が担う
 """
 
@@ -23,7 +27,8 @@ import inspect
 import math
 import types
 import typing
-from dataclasses import asdict
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
 
@@ -33,6 +38,7 @@ from .driver.parsers import parse_nr3
 from .driver.scope import (
     COUPLINGS,
     IMPEDANCES,
+    SETUP_MAX_BYTES,
     ScopeDriver,
     _ACQUIRE_BITS_MODE,
     _ACQUIRE_PREFIX,
@@ -42,6 +48,7 @@ from .driver.scope import (
 )
 from .errors import ErrorCode, ScopeError
 from .safety import AuditLogger, ConfirmTokenStore, OperationClass, classify
+from .safety.audit import _utc_now_iso
 from .service import ConnectionManager, ConnectionStatus, ControlService
 from .service.control import _is_restricted_impedance, _specified
 
@@ -68,12 +75,97 @@ def status_dict(status: ConnectionStatus) -> dict:
     return data
 
 
-def check_escalation(tool: str, args: dict) -> None:
+#: 承認不足を表すエラーコード(muse_cli が終了コード 2 に対応させる)
+APPROVAL_REQUIRED = "APPROVAL_REQUIRED"
+
+#: 操作クラス → 対応する承認フラグ(CLI 引数名)
+APPROVAL_FLAGS: dict[OperationClass, str] = {
+    OperationClass.RESTRICTED_WRITE: "--allow-restricted",
+    OperationClass.DANGEROUS_WRITE: "--allow-dangerous",
+}
+
+
+@dataclass(frozen=True)
+class Approval:
+    """CLI 実行に与えられた承認フラグ(会話での明示承認の置き換え)。
+
+    フラグは1実行にだけ効く。RESTRICTED_WRITE には allow_restricted、
+    DANGEROUS_WRITE には allow_dangerous が要る(互いに代用しない。
+    安全側への操作(disable_afg 等)は SAFE_WRITE なので常に対象外)。
+    """
+
+    allow_restricted: bool = False
+    allow_dangerous: bool = False
+
+    def allows(self, operation_class: OperationClass) -> bool:
+        if operation_class is OperationClass.RESTRICTED_WRITE:
+            return self.allow_restricted
+        if operation_class is OperationClass.DANGEROUS_WRITE:
+            return self.allow_dangerous
+        return True
+
+    def audit_detail(self) -> dict:
+        """監査に残す「承認フラグ使用の事実」。使ったフラグだけを残す。"""
+        detail: dict[str, Any] = {}
+        if self.allow_restricted:
+            detail["allow_restricted"] = True
+        if self.allow_dangerous:
+            detail["allow_dangerous"] = True
+        return detail
+
+
+def approval_error(
+    tool: str, operation_class: OperationClass, *, escalated: bool = False
+) -> ScopeError:
+    """承認不足の拒否(SCPI はまだ1バイトも送っていない段階で投げる)。"""
+    flag = APPROVAL_FLAGS[operation_class]
+    detail: dict[str, Any] = {
+        "tool": tool,
+        "operation_class": operation_class.value,
+        "required_flag": flag,
+        "scpi_sent": False,
+    }
+    if escalated:
+        detail["escalated_to"] = operation_class.value
+    return ScopeError(
+        APPROVAL_REQUIRED,
+        f"tool {tool!r} is {operation_class.value} and needs explicit "
+        f"approval: rerun with {flag} (no SCPI was sent)",
+        detail,
+    )
+
+
+def check_approval(
+    tool: str, operation_class: OperationClass, approval: Approval
+) -> None:
+    """操作クラスが承認フラグで許可されていなければ APPROVAL_REQUIRED。"""
+    if operation_class in APPROVAL_FLAGS and not approval.allows(operation_class):
+        raise approval_error(tool, operation_class)
+
+
+def effective_class(tool: str, args: dict) -> OperationClass:
+    """引数依存の昇格まで含めた実効の操作クラス。
+
+    昇格する呼び方は現行では `configure_channel` の impedance="50" のみ
+    (判定は ControlService と同じ `_is_restricted_impedance` を使う)。
+    文字列でない impedance は昇格と数えない(型エラーとして別途弾く)。
+    """
+    base = classify(tool)
+    if tool == "configure_channel":
+        impedance = args.get("impedance")
+        if isinstance(impedance, str) and _is_restricted_impedance(impedance):
+            return OperationClass.RESTRICTED_WRITE
+    return base
+
+
+def check_escalation(
+    tool: str, args: dict, approval: Approval | None = None
+) -> None:
     """引数依存の操作クラス昇格を検査する(SCPI は送らない)。
 
     昇格する呼び方(現行では `configure_channel` の impedance="50" のみ)は
-    RESTRICTED_WRITE として PR-3 の承認フラグ行きであり、SAFE_WRITE の
-    dispatch では実行しない。判定は ControlService と同じ
+    RESTRICTED_WRITE として承認判定に通す: `--allow-restricted` が無ければ
+    APPROVAL_REQUIRED で拒否し、あれば通す。判定は ControlService と同じ
     `_is_restricted_impedance` を使う(判定を二重に持ってずらさない)。
 
     文字列でない impedance は型として弾く。`_is_restricted_impedance` は
@@ -94,13 +186,12 @@ def check_escalation(tool: str, args: dict) -> None:
             {"tool": tool, "impedance": repr(impedance)},
         )
     if _is_restricted_impedance(impedance):
-        raise ScopeError(
-            ErrorCode.INVALID_PARAMETER,
-            "configure_channel with impedance='50' escalates to "
-            "RESTRICTED_WRITE and is not available via the CLI yet "
-            "(it needs the approval flow added in a later PR)",
-            {"tool": tool, "escalated_to": OperationClass.RESTRICTED_WRITE},
-        )
+        if approval is None or not approval.allows(
+            OperationClass.RESTRICTED_WRITE
+        ):
+            raise approval_error(
+                tool, OperationClass.RESTRICTED_WRITE, escalated=True
+            )
 
 
 def _value_matches_type(value: Any, hint: Any) -> bool:
@@ -186,18 +277,26 @@ def _check_not_empty_request(tool: str, args: dict) -> None:
         )
 
 
-def validate_tool_args(session: CliSession | None, tool: str, args: dict) -> None:
+def validate_tool_args(
+    session: CliSession | None,
+    tool: str,
+    args: dict,
+    approval: Approval | None = None,
+) -> None:
     """dispatch 前の引数検査(SCPI は送らない)。
 
     引数名がメソッドのシグネチャに無いもの・必須引数の欠落・型注釈に
-    合わない値・昇格する呼び方を INVALID_PARAMETER で弾く。接続前に
-    呼べる静的検証であり、複合コマンド(setup)が「全項目を検証してから
-    変更を始める」ためにも使う。値そのものの範囲・enum 検証は共通層
-    (ControlService / driver)が実行時に担う(setup では
-    `validate_setup_values` が同じ検証を適用前に先行させる)。
+    合わない値を INVALID_PARAMETER で弾く。昇格する呼び方
+    (impedance="50")は承認判定に通し、フラグが無ければ
+    APPROVAL_REQUIRED で弾く。接続前に呼べる静的検証であり、
+    複合コマンド(setup)が「全項目を検証してから変更を始める」ためにも
+    使う。値そのものの範囲・enum 検証は共通層(ControlService / driver)が
+    実行時に担う(setup では `validate_setup_values` が同じ検証を適用前に
+    先行させる)。
 
     `session` は互換のために受けるが、検査は CliSession のメソッド
-    シグネチャだけを見る(機器には触れない)。
+    シグネチャだけを見る(機器には触れない)。`approval` を省略した場合は
+    session の承認を使う(どちらも無ければ承認なしとして扱う)。
     """
     method_name = DISPATCH.get(tool)
     if method_name is None:
@@ -248,21 +347,39 @@ def validate_tool_args(session: CliSession | None, tool: str, args: dict) -> Non
                 {"tool": tool, "argument": name, "value": repr(value)},
             )
     _check_not_empty_request(tool, args)
-    check_escalation(tool, args)
+    if approval is None:
+        approval = session.approval if session is not None else Approval()
+    check_escalation(tool, args, approval)
 
 
-def validate_static_call(tool: str, args: dict) -> None:
+def validate_static_call(
+    tool: str, args: dict, approval: Approval | None = None
+) -> None:
     """`call` の静的検証一式(Tool の有無・承認クラス・引数。SCPI は送らない)。
 
     接続もロック取得もしていない段階で呼べるため、muse_cli が不正な
     呼び出しを機器占有前に弾くために使う。`call_tool` 自身も dispatch
     直前に同じ検証を通す(直接呼ばれた場合の fail-closed)。
+
+    承認判定は引数検証より先に行う: RESTRICTED / DANGEROUS な操作は、
+    フラグが無ければ引数の正しさ以前に APPROVAL_REQUIRED で拒否する
+    (承認されていない呼び出しに、機器はもちろん検証のための情報も
+    渡さない)。`raw_scpi` は承認フラグでも開かない(恒久的に無効)。
     """
+    if approval is None:
+        approval = Approval()
     if not isinstance(args, dict):
         raise ScopeError(
             ErrorCode.INVALID_PARAMETER,
             "Tool arguments must be a JSON object",
             {"tool": tool},
+        )
+    if tool == "raw_scpi":
+        raise ScopeError(
+            ErrorCode.INVALID_PARAMETER,
+            "raw_scpi is permanently disabled in the CLI "
+            "(approval flags do not enable it)",
+            {"tool": tool, "permanently_disabled": True},
         )
     if DISPATCH.get(tool) is None:
         raise ScopeError(
@@ -271,20 +388,16 @@ def validate_static_call(tool: str, args: dict) -> None:
             "(unknown name, or not implemented in the CLI yet)",
             {"tool": tool},
         )
-    # dispatch 表に誤って承認必須クラスが混ざっても実行しないための二重防御。
-    # RESTRICTED / DANGEROUS は PR-3 の承認フラグ経由でのみ開く
-    if classify(tool) in (
-        OperationClass.RESTRICTED_WRITE,
-        OperationClass.DANGEROUS_WRITE,
-    ):
-        raise ScopeError(
-            ErrorCode.INVALID_PARAMETER,
-            f"Tool requires approval and is not available via CLI: {tool!r}",
-            {"tool": tool},
-        )
+    # 引数依存の昇格まで含めた実効クラスで承認判定する。dispatch 表に
+    # 誤って承認必須クラスが混ざっても、フラグなしでは実行しない。
+    # 昇格による拒否は detail.escalated_to で素のクラスとの違いを示す
+    base_class = classify(tool)
+    eff_class = effective_class(tool, args)
+    if eff_class in APPROVAL_FLAGS and not approval.allows(eff_class):
+        raise approval_error(tool, eff_class, escalated=eff_class is not base_class)
     # 引数名・必須・型・昇格を、SCPI を送る前に検証する(シグネチャ
     # 参照だけなので、接続もセッションも要らない)
-    validate_tool_args(None, tool, args)
+    validate_tool_args(None, tool, args, approval)
 
 
 # ---------------------------------------------------------------------------
@@ -497,32 +610,107 @@ def validate_setup_values(
             validator(driver, tool_args)
 
 
+class _CliAuditLogger(AuditLogger):
+    """CLI 経由の監査に `via: muse-cli` と承認フラグ使用の事実を付与する。
+
+    共通層(ControlService / ConnectionManager)は監査の detail を操作
+    ごとに決めるため、入口の付帯情報は AuditLogger 側で合成する
+    (共通層には Muse 専用分岐を持ち込まない)。confirm トークンの
+    発行・消費イベントにも同じ付帯情報を添える。
+    """
+
+    def __init__(self, path: Any, approval: Approval) -> None:
+        super().__init__(path)
+        self._approval = approval
+
+    def _extra_detail(self) -> dict:
+        return {"via": "muse-cli", **self._approval.audit_detail()}
+
+    def record(
+        self,
+        tool: str,
+        requested: dict,
+        before: dict | None,
+        after: dict | None,
+        result: str,
+        detail: dict | None = None,
+    ) -> None:
+        super().record(
+            tool,
+            requested,
+            before,
+            after,
+            result,
+            {**self._extra_detail(), **(detail or {})},
+        )
+
+    def record_confirm(self, event: str, tool: str, token_digest: str) -> None:
+        self._write(
+            {
+                "timestamp": _utc_now_iso(),
+                "event": event,
+                "tool": tool,
+                "token_digest": token_digest,
+                "detail": self._extra_detail(),
+            }
+        )
+
+
 class CliSession:
     """1回の CLI 実行が保持する接続セッション。
 
     `manager` は接続の生存管理、`config` は保存先などの解決に使う。
     Tool 本体は `require_scope()` でドライバを得る(server.py と同じ規約)。
+    `approval` はこの実行に与えられた承認フラグで、RESTRICTED /
+    DANGEROUS な dispatch の可否と監査の付帯情報を決める。
     """
 
-    def __init__(self, config: Config, manager: ConnectionManager) -> None:
+    def __init__(
+        self,
+        config: Config,
+        manager: ConnectionManager,
+        approval: Approval | None = None,
+    ) -> None:
         self.config = config
         self.manager = manager
+        self.approval = approval if approval is not None else Approval()
         self._control: ControlService | None = None
 
     @property
     def control(self) -> ControlService:
         """書き込み系 Tool の実行層(MCP の server.py と同じ ControlService)。
 
-        confirm トークンの store は CLI プロセス寿命で使い捨てる(PR-3 の
-        承認フラグ導入までは RESTRICTED 系を実行しないため、トークンが
-        実際に使われることはない)。監査は config の向き先へ MCP と同じ
-        JSONL に書く。
+        confirm トークンの store は CLI プロセス寿命で使い捨てる。承認
+        フラグがある操作では、トークンの発行→消費を同一プロセス内で
+        完結させるために使う(トークンはプロセス外へ出ない)。監査は
+        config の向き先へ MCP と同じ JSONL に書き、`via: muse-cli` と
+        承認フラグ使用の事実を付与する。
         """
         if self._control is None:
             self._control = ControlService(
-                ConfirmTokenStore(), AuditLogger(self.config.audit_log)
+                ConfirmTokenStore(),
+                _CliAuditLogger(self.config.audit_log, self.approval),
             )
         return self._control
+
+    def _run_confirmed(self, invoke: Callable[[str | None], dict]) -> dict:
+        """confirm トークンの発行→消費を同一プロセス内で完結させる。
+
+        承認フラグが会話での明示承認の置き換えであり、トークンはその
+        内側の安全装置(引数スナップショットへの束縛)として残す。
+        1回目の呼び出しは共通層が USER_CONFIRMATION_REQUIRED を返して
+        中断する(その時点で書き込みは送られていない)。発行された
+        トークンで同じ引数のまま再呼び出しすると消費されて実行される。
+        """
+        try:
+            return invoke(None)
+        except ScopeError as exc:
+            if exc.code != ErrorCode.USER_CONFIRMATION_REQUIRED:
+                raise
+            token = exc.detail.get("confirm_token")
+            if not token:
+                raise
+            return invoke(token)
 
     # -- 接続管理(server.py の scope_identify / get_capabilities と同等) ----
 
@@ -731,10 +919,12 @@ class CliSession:
         delay_calibration_s: float | None = None,
     ) -> dict:
         # impedance="50" は RESTRICTED_WRITE へ昇格する。confirm トークンを
-        # 受け付ける引数自体を持たず、昇格は SCPI を送る前に弾く(PR-3 で
-        # 承認フラグ経由にする)。validate_tool_args と同じ検査をここでも
-        # 行い、メソッドを直接呼ばれた場合も fail-closed にする
-        check_escalation("configure_channel", {"impedance": impedance})
+        # 引数として受け付けることはせず、承認は実行のフラグ
+        # (--allow-restricted)で受ける。validate_tool_args と同じ検査を
+        # ここでも行い、メソッドを直接呼ばれた場合も fail-closed にする
+        check_escalation(
+            "configure_channel", {"impedance": impedance}, self.approval
+        )
         extras = {
             "invert": invert,
             "vernier": vernier,
@@ -744,19 +934,28 @@ class CliSession:
             "bias_v": bias_v,
             "delay_calibration_s": delay_calibration_s,
         }
-        return self.control.configure_channel(
-            self.manager.require_scope(),
-            self.manager.generation,
-            channel,
-            enabled=enabled,
-            scale_v_per_div=scale_v_per_div,
-            offset_v=offset_v,
-            coupling=coupling,
-            probe_ratio=probe_ratio,
-            bandwidth_limit=bandwidth_limit,
-            impedance=impedance,
-            **{key: value for key, value in extras.items() if value is not None},
-        )
+
+        def invoke(confirm_token: str | None) -> dict:
+            return self.control.configure_channel(
+                self.manager.require_scope(),
+                self.manager.generation,
+                channel,
+                enabled=enabled,
+                scale_v_per_div=scale_v_per_div,
+                offset_v=offset_v,
+                coupling=coupling,
+                probe_ratio=probe_ratio,
+                bandwidth_limit=bandwidth_limit,
+                impedance=impedance,
+                confirm_token=confirm_token,
+                **{key: value for key, value in extras.items() if value is not None},
+            )
+
+        if impedance is not None and _is_restricted_impedance(impedance):
+            # 承認フラグは check_escalation で確認済み。共通層の confirm
+            # フロー(引数スナップショットへの束縛)をプロセス内で完結させる
+            return self._run_confirmed(invoke)
+        return invoke(None)
 
     def configure_timebase(
         self,
@@ -1238,6 +1437,82 @@ class CliSession:
         target.write_bytes(data)
         return {"saved_path": str(target), "size_bytes": len(data)}
 
+    # -- 承認必須の操作(RESTRICTED / DANGEROUS。承認フラグがある場合のみ) --
+    #
+    # いずれも dispatch 前の静的検証(validate_static_call / call_tool)が
+    # 承認フラグを確認済みで、ここへはフラグがある場合しか到達しない。
+    # 実行段では共通層の confirm フローをプロセス内で完結させる
+    # (_run_confirmed)。メソッドを直接呼ばれた場合に備え、入口でも
+    # 承認を再確認して fail-closed にする
+
+    def autoset(self) -> dict:
+        check_approval("autoset", OperationClass.RESTRICTED_WRITE, self.approval)
+        return self._run_confirmed(
+            lambda token: self.control.autoset(
+                self.manager.require_scope(), self.manager.generation, token
+            )
+        )
+
+    def restore_setup(self, path: str) -> dict:
+        check_approval(
+            "restore_setup", OperationClass.RESTRICTED_WRITE, self.approval
+        )
+        driver = self.manager.require_scope()
+        # ファイルの読みと上限チェックは server.py と同じ(承認の対象は
+        # ファイルの中身であり、共通層が中身の検証とダイジェスト束縛を行う)
+        source = service.resolve_read_path(path, self.config)
+        with source.open("rb") as f:
+            data = f.read(SETUP_MAX_BYTES + 1)
+        if len(data) > SETUP_MAX_BYTES:
+            raise ScopeError(
+                ErrorCode.INVALID_PARAMETER,
+                f"the file is too large to be a setup file "
+                f"(more than {SETUP_MAX_BYTES} bytes)",
+                {"path": str(source), "max": SETUP_MAX_BYTES},
+            )
+        return self._run_confirmed(
+            lambda token: self.control.restore_setup(
+                driver, self.manager.generation, str(source), data, token
+            )
+        )
+
+    def set_device_clock(
+        self, time: str | None = None, utc_offset: str | None = None
+    ) -> dict:
+        check_approval(
+            "set_device_clock", OperationClass.RESTRICTED_WRITE, self.approval
+        )
+        return self._run_confirmed(
+            lambda token: self.control.set_device_clock(
+                self.manager.require_scope(),
+                self.manager.generation,
+                time=time,
+                utc_offset=utc_offset,
+                confirm_token=token,
+            )
+        )
+
+    def enable_afg(self, channel: int = 1) -> dict:
+        check_approval("enable_afg", OperationClass.DANGEROUS_WRITE, self.approval)
+        return self._run_confirmed(
+            lambda token: self.control.enable_afg(
+                self.manager.require_scope(),
+                self.manager.generation,
+                channel,
+                token,
+            )
+        )
+
+    def run_bode_plot(self) -> dict:
+        check_approval(
+            "run_bode_plot", OperationClass.DANGEROUS_WRITE, self.approval
+        )
+        return self._run_confirmed(
+            lambda token: self.control.run_bode_plot(
+                self.manager.require_scope(), self.manager.generation, token
+            )
+        )
+
 
 #: Tool 名 → CliSession のメソッド名(読み取り専用 Tool のみ)。
 #: 対応漏れは tests/test_cli_parity.py が READ_ONLY 集合との差分で検出する。
@@ -1306,8 +1581,29 @@ SAFE_WRITE_DISPATCH: dict[str, str] = {
     "configure_reference": "configure_reference",
 }
 
-#: 現時点で CLI が対応する Tool 名の集合(後続 PR で広げる)
-DISPATCH: dict[str, str] = {**READ_ONLY_DISPATCH, **SAFE_WRITE_DISPATCH}
+#: Tool 名 → CliSession のメソッド名(RESTRICTED_WRITE Tool)。
+#: 承認フラグ(--allow-restricted)がある場合にのみ実行される
+RESTRICTED_DISPATCH: dict[str, str] = {
+    "autoset": "autoset",
+    "restore_setup": "restore_setup",
+    "set_device_clock": "set_device_clock",
+}
+
+#: Tool 名 → CliSession のメソッド名(DANGEROUS_WRITE Tool)。
+#: 承認フラグ(--allow-dangerous)がある場合にのみ実行される。
+#: raw_scpi は恒久的に無効なのでここにも載せない
+DANGEROUS_DISPATCH: dict[str, str] = {
+    "enable_afg": "enable_afg",
+    "run_bode_plot": "run_bode_plot",
+}
+
+#: CLI が対応する Tool 名の集合。raw_scpi だけは意図的に含めない
+DISPATCH: dict[str, str] = {
+    **READ_ONLY_DISPATCH,
+    **SAFE_WRITE_DISPATCH,
+    **RESTRICTED_DISPATCH,
+    **DANGEROUS_DISPATCH,
+}
 
 
 def call_tool(session: CliSession, tool: str, args: dict | None = None) -> dict:
@@ -1319,8 +1615,9 @@ def call_tool(session: CliSession, tool: str, args: dict | None = None) -> dict:
     if args is None:
         args = {}
     # Tool の有無・承認クラス・引数名/必須/型/昇格を、SCPI を送る前に
-    # 検証する(muse_cli が接続前に済ませた場合も、ここで再検証する)
-    validate_static_call(tool, args)
+    # 検証する(muse_cli が接続前に済ませた場合も、ここで再検証する)。
+    # 承認判定にはセッション(=この実行)のフラグを使う
+    validate_static_call(tool, args, session.approval)
     method = getattr(session, DISPATCH[tool])
     try:
         return method(**args)
