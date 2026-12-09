@@ -23,6 +23,7 @@
 | [verification/mho98-unlicensed.md](verification/mho98-unlicensed.md) | 未ライセンス状態でのオプション照会とデコードの挙動(`:SYSTem:OPTion:STATus?`) | エビデンス |
 | [verification/mho98-autoset.md](verification/mho98-autoset.md) | オートセットアップのニモニック実在確認(読み取りプローブのみ。実行自体は未検証) | エビデンス |
 | [verification/mho98-measure-clear.md](verification/mho98-measure-clear.md) | 測定項目クリア(`:MEASure:DELete`)のニモニック分岐の実測 | エビデンス |
+| [verification/mho98-muse-cli.md](verification/mho98-muse-cli.md) | rigol-muse CLI の実機検証結果。読み取り・SAFE_WRITE往復と復元・承認ゲート・flock排他の全経路 | エビデンス |
 
 ## 読む順序の目安
 
