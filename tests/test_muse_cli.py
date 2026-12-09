@@ -1059,6 +1059,46 @@ def test_setup_escalated_section_with_allow_restricted(
     assert Path(result["restore_point"]["saved_path"]).is_file()
 
 
+def test_setup_escalated_section_bad_args_still_approval_required(
+    scope_manager: tuple[ConnectionManager, FakeScope], config: Config
+) -> None:
+    """昇格セクションに不正引数があっても、未承認なら承認不足が先に返る。
+
+    承認判定は引数検証より先(未承認の呼び出しに検証の詳細を返さない)。
+    引数エラーの詳細ではなく APPROVAL_REQUIRED(終了コード 2)になり、
+    SCPI は1バイトも送らない。
+    """
+    manager, scope = scope_manager
+    spec = {"channel": {"channel": "CH1", "impedance": "50", "unexpected": 1}}
+    code, result = run_cli(manager, config, "setup", "--set", json.dumps(spec))
+    assert code == 2
+    assert result["error"] is True
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert result["detail"]["escalated_to"] == "RESTRICTED_WRITE"
+    assert result["detail"]["scpi_sent"] is False
+    assert scope.command_log == []
+    assert manager.status().connected is False
+
+
+def test_setup_escalated_section_bad_args_with_flag_is_invalid_parameter(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """フラグがあれば承認は通過し、今度は引数検証が不正を弾く。"""
+    spec = {"channel": {"channel": "CH1", "impedance": "50", "unexpected": 1}}
+    code, result = run_cli(
+        manager,
+        config,
+        "--allow-restricted",
+        "setup",
+        "--set",
+        json.dumps(spec),
+    )
+    assert code == 1
+    assert result["code"] == "INVALID_PARAMETER"
+    assert result["detail"]["unknown"] == ["unexpected"]
+    assert manager.status().connected is False
+
+
 def test_afg_configure_only(manager: ConnectionManager, config: Config) -> None:
     code, result = run_cli(
         manager,
@@ -1100,6 +1140,64 @@ def test_afg_output_on_off_cycle(
     code, result = run_cli(manager, config, "afg", "--output", "off")
     assert code == 0, result
     assert result["state"]["output"] is False
+
+
+def test_afg_arb_file(manager: ConnectionManager, config: Config) -> None:
+    """afg 複合コマンドから ARB ファイルも選択できる。"""
+    code, result = run_cli(manager, config, "afg", "--arb-file", "D:/test.csv")
+    assert code == 0, result
+    assert result["configure"]["requested"] == {"arb_file": "D:/test.csv"}
+    assert result["configure"]["applied"]["arb_file"] == "D:/test.csv"
+    assert result["state"]["output"] is False
+
+
+def test_afg_modulation(manager: ConnectionManager, config: Config) -> None:
+    """afg 複合コマンドから変調(AM/FM/PM)も設定できる。
+
+    変調は出力状態に触れないため、承認フラグなし(SAFE_WRITE のまま)で
+    実行でき、出力も ON にならない。
+    """
+    modulation = {"enabled": True, "type": "am", "am_depth_percent": 50.0}
+    code, result = run_cli(
+        manager, config, "afg", "--modulation", json.dumps(modulation)
+    )
+    assert code == 0, result
+    assert result["configure"]["requested"] == {"modulation": modulation}
+    state_modulation = result["state"]["modulation"]
+    assert state_modulation["enabled"] is True
+    assert state_modulation["type"] == "am"
+    assert state_modulation["am_depth_percent"] == 50.0
+    assert result["state"]["output"] is False
+    assert "output" not in result  # 出力操作はしていない
+
+
+def test_afg_modulation_bad_json_rejected_before_connect(
+    scope_manager: tuple[ConnectionManager, FakeScope], config: Config
+) -> None:
+    """--modulation の JSON 不正は接続前に INVALID_PARAMETER で弾く。"""
+    manager, scope = scope_manager
+    for raw in ("{oops", "[1]"):
+        code, result = run_cli(manager, config, "afg", "--modulation", raw)
+        assert code == 1
+        assert result["code"] == "INVALID_PARAMETER"
+    assert scope.command_log == []
+    assert manager.status().connected is False
+
+
+def test_afg_waveform_help_has_no_pulse() -> None:
+    """--waveform のヘルプは、profile が拒否する pulse を案内しない。"""
+    import argparse
+
+    from rigol_oscilloscope_mcp.muse_cli import _build_parser
+
+    parser = _build_parser()
+    subparsers = next(
+        action
+        for action in parser._actions
+        if isinstance(action, argparse._SubParsersAction)
+    )
+    help_text = subparsers.choices["afg"].format_help()
+    assert "pulse" not in help_text
 
 
 def test_audit_log_records_via_and_approval(tmp_path: Path) -> None:

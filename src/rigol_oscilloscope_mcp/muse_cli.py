@@ -40,6 +40,7 @@ from .cli_dispatch import (
     _CliAuditLogger,
     call_tool,
     check_approval,
+    check_effective_approval,
     validate_setup_values,
     validate_static_call,
     validate_tool_args,
@@ -251,7 +252,42 @@ _AFG_CONFIGURE_KEYS = (
     "duty_percent",
     "symmetry_percent",
     "impedance",
+    "arb_file",
 )
+
+
+def _parse_afg_modulation(args: argparse.Namespace) -> dict | None:
+    """afg の --modulation(JSON オブジェクト)を読み、dict にして返す。
+
+    modulation は configure_afg の dict 引数なので、基本項目のような
+    個別オプションではなく JSON で受ける(`call` / `setup` の流儀)。
+    読み結果は args に持たせ、事前検証と本体で stdin を二度読まない
+    ようにする。変調は出力状態には触れない(configure_afg は
+    SAFE_WRITE のままで、承認区分には影響しない)。
+    """
+    parsed = getattr(args, "parsed_modulation", None)
+    if parsed is not None:
+        return parsed
+    raw = getattr(args, "modulation_json", None)
+    if raw is None:
+        return None
+    text = sys.stdin.read() if raw == "-" else raw
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ScopeError(
+            ErrorCode.INVALID_PARAMETER,
+            f"--modulation is not valid JSON: {exc}",
+            {"tool": "configure_afg", "argument": "modulation"},
+        ) from exc
+    if not isinstance(parsed, dict):
+        raise ScopeError(
+            ErrorCode.INVALID_PARAMETER,
+            "--modulation must be a JSON object",
+            {"tool": "configure_afg", "argument": "modulation"},
+        )
+    args.parsed_modulation = parsed
+    return parsed
 
 
 def _afg_configure_args(args: argparse.Namespace) -> dict:
@@ -259,10 +295,14 @@ def _afg_configure_args(args: argparse.Namespace) -> dict:
     configure = {
         key: getattr(args, key) for key in _AFG_CONFIGURE_KEYS
     }
-    return {
+    result = {
         "channel": args.channel,
         **{key: value for key, value in configure.items() if value is not None},
     }
+    modulation = _parse_afg_modulation(args)
+    if modulation is not None:
+        result["modulation"] = modulation
+    return result
 
 
 def _cmd_afg(session: CliSession, args: argparse.Namespace) -> dict:
@@ -314,6 +354,12 @@ def _parse_setup_plan(
     セクション名・引数名・必須・型・昇格(impedance="50" 等)はここで全件
     検証する。ロック取得・接続の前に呼べる(execute の事前検証が使う)。
     値の範囲・enum の検証は接続後に validate_setup_values が担う。
+
+    承認判定は引数検証より先に、全セクション分を済ませる: 未承認の
+    RESTRICTED セクション(昇格する channel 等)が混ざる setup は、引数の
+    正しさ以前に APPROVAL_REQUIRED で拒否する(`call` の
+    validate_static_call と同じ原則。未承認の呼び出しに検証の詳細を
+    返さない)。
     """
     raw = sys.stdin.read() if args.set == "-" else args.set
     try:
@@ -339,7 +385,7 @@ def _parse_setup_plan(
             f"(allowed: {sorted(_SETUP_SECTIONS)})",
             {"sections": unknown_sections},
         )
-    plan: list[tuple[str, dict]] = []
+    sections: list[tuple[str, dict]] = []
     for section, tool in _SETUP_SECTIONS.items():
         if section not in spec:
             continue
@@ -350,6 +396,12 @@ def _parse_setup_plan(
                 f"setup section {section!r} must be a JSON object",
                 {"section": section},
             )
+        sections.append((tool, tool_args))
+    # 承認判定(実効クラス)は引数検証より先に全セクション分を済ませる
+    for tool, tool_args in sections:
+        check_effective_approval(tool, tool_args, session.approval)
+    plan: list[tuple[str, dict]] = []
+    for tool, tool_args in sections:
         validate_tool_args(session, tool, tool_args)
         plan.append((tool, tool_args))
     return plan
@@ -682,7 +734,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "(only with --allow-dangerous) turn the output on, in one run",
     )
     p_afg.add_argument("--channel", type=int, default=1)
-    p_afg.add_argument("--waveform", help="sine / square / ramp / pulse / noise / dc / arb ...")
+    p_afg.add_argument(
+        "--waveform",
+        help="waveform name (profile-dependent: sine / square / ramp / "
+        "noise / dc / arb / exp_rise / exp_fall / ecg / gaussian / "
+        "lorentz / haversine / sinc)",
+    )
     p_afg.add_argument("--frequency-hz", type=float)
     p_afg.add_argument("--amplitude-vpp", type=float)
     p_afg.add_argument("--offset-v", type=float)
@@ -690,6 +747,19 @@ def _build_parser() -> argparse.ArgumentParser:
     p_afg.add_argument("--duty-percent", type=float)
     p_afg.add_argument("--symmetry-percent", type=float)
     p_afg.add_argument("--impedance", help="output impedance (e.g. highz / 50)")
+    p_afg.add_argument(
+        "--arb-file",
+        help="built-in ARB file to select for the arb waveform "
+        "(device storage path, e.g. D:/test.csv)",
+    )
+    p_afg.add_argument(
+        "--modulation",
+        dest="modulation_json",
+        help="modulation settings as a JSON object (keys: enabled, "
+        "type (am/fm/pm), am_depth_percent, fm_deviation_hz, "
+        "pm_deviation_deg, frequency_hz, waveform), or '-' to read "
+        "from stdin",
+    )
     p_afg.add_argument(
         "--output",
         choices=["on", "off"],

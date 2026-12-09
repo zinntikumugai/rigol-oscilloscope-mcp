@@ -352,6 +352,28 @@ def validate_tool_args(
     check_escalation(tool, args, approval)
 
 
+def check_effective_approval(
+    tool: str, args: dict, approval: Approval | None = None
+) -> None:
+    """実効クラス(引数依存の昇格込み)での承認判定(SCPI は送らない)。
+
+    承認判定は引数検証より先に行うための部品: RESTRICTED / DANGEROUS な
+    呼び方は、フラグが無ければ引数の正しさ以前に APPROVAL_REQUIRED で
+    拒否する(未承認の呼び出しに検証の詳細を返さない)。`call` の
+    validate_static_call と、複合コマンド setup のセクション検証が使う。
+
+    dispatch 表に誤って承認必須クラスが混ざっても、フラグなしでは
+    実行しない。昇格による拒否は detail.escalated_to で素のクラスとの
+    違いを示す。
+    """
+    if approval is None:
+        approval = Approval()
+    base_class = classify(tool)
+    eff_class = effective_class(tool, args)
+    if eff_class in APPROVAL_FLAGS and not approval.allows(eff_class):
+        raise approval_error(tool, eff_class, escalated=eff_class is not base_class)
+
+
 def validate_static_call(
     tool: str, args: dict, approval: Approval | None = None
 ) -> None:
@@ -388,13 +410,8 @@ def validate_static_call(
             "(unknown name, or not implemented in the CLI yet)",
             {"tool": tool},
         )
-    # 引数依存の昇格まで含めた実効クラスで承認判定する。dispatch 表に
-    # 誤って承認必須クラスが混ざっても、フラグなしでは実行しない。
-    # 昇格による拒否は detail.escalated_to で素のクラスとの違いを示す
-    base_class = classify(tool)
-    eff_class = effective_class(tool, args)
-    if eff_class in APPROVAL_FLAGS and not approval.allows(eff_class):
-        raise approval_error(tool, eff_class, escalated=eff_class is not base_class)
+    # 引数依存の昇格まで含めた実効クラスで承認判定する
+    check_effective_approval(tool, args, approval)
     # 引数名・必須・型・昇格を、SCPI を送る前に検証する(シグネチャ
     # 参照だけなので、接続もセッションも要らない)
     validate_tool_args(None, tool, args, approval)
