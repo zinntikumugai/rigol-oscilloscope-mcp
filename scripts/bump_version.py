@@ -33,10 +33,13 @@ SEMVER_RE = re.compile(rf"^{SEMVER}$")
 # @v1.2.3_beta のようなサフィックス付き参照を現在版 1.2.3 と部分一致
 # させて書き換えてしまう(存在しないタグ参照に化ける)のを防ぐ。
 # 検出側は各 LOOSE パターンでサフィックス込みの値を広く拾い、想定外
-# として fail-closed にする。
+# として fail-closed にする。@v 参照の LOOSE は、サフィックスマーカー
+# (- + _)の後に何も続かない「ぶら下がり」(例: @v1.2.3-)もマーカー込み
+# で拾う。拾い漏らすと bump は正常な参照だけ書き換えて残し、--check は
+# 一致扱いで通過してしまうため、両者で対称に想定外として扱う。
 SEMVER_END = r"(?![\d.+\-A-Za-z_])"
 AT_REF_RE = re.compile(rf"@v({SEMVER}){SEMVER_END}")
-AT_REF_LOOSE_RE = re.compile(r"@v(\d+(?:\.\d+)+(?:[-+_][0-9A-Za-z._-]+)?)")
+AT_REF_LOOSE_RE = re.compile(r"@v(\d+(?:\.\d+)+(?:[-+_][0-9A-Za-z._-]*)?)")
 JSON_VERSION_RE = re.compile(rf'"version"\s*:\s*"({SEMVER}){SEMVER_END}"')
 JSON_VERSION_LOOSE_RE = re.compile(r'"version"\s*:\s*"([^"]*)"')
 TOML_VERSION_RE = re.compile(rf'(?m)^version\s*=\s*"({SEMVER}){SEMVER_END}"$')
@@ -111,9 +114,12 @@ def _replace_at_refs(rel: str, text: str, old: str, new: str) -> tuple[str, int]
     found = _distinct(AT_REF_RE, text)
     loose = _distinct(AT_REF_LOOSE_RE, text)
     if found != [old] or loose != [old]:
+        # 値だけでは期待値と同形に見える場合(ぶら下がり等)があるため、
+        # 検出した参照を @v 付きの実表記のまま示す
+        raw = sorted({m.group(0) for m in AT_REF_LOOSE_RE.finditer(text)})
         raise BumpError(
-            f"{rel}: unexpected @v pinned reference version(s): {loose} "
-            f"(expected: [{old!r}])"
+            f"{rel}: unexpected @v pinned reference(s): {raw} "
+            f"(expected only: '@v{old}')"
         )
     count = len(AT_REF_RE.findall(text))
     return AT_REF_RE.sub(f"@v{new}", text), count

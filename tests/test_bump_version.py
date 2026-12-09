@@ -384,3 +384,57 @@ def test_bump_fails_closed_on_underscore_version_field(dummy_repo: Path):
     with pytest.raises(bump_version.BumpError):
         bump_version.bump(dummy_repo, NEW)
     assert bump_version.current_version(dummy_repo) == OLD
+
+
+@pytest.mark.parametrize("marker", ["-", "+", "_"])
+def test_bump_fails_closed_on_dangling_suffix_ref(dummy_repo: Path, marker: str):
+    # 末尾マーカーのみの @v1.2.3- のような「ぶら下がり」参照は、サフィックス
+    # の後に何も続かなくても現在版とは別物として想定外に検出すること
+    # (loose パターンがマーカーを取りこぼすと、正常な参照だけ書き換えて
+    # ぶら下がり参照を黙って残してしまう)
+    dangling = f"@v{OLD}{marker}"
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + f"uvx --from git+https://example.invalid/repo{dangling}\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(bump_version.BumpError) as excinfo:
+        bump_version.bump(dummy_repo, NEW)
+    # エラーメッセージに検出した実表記(マーカー込み)が含まれること
+    assert f"{OLD}{marker}" in str(excinfo.value)
+    # 失敗時にどのファイルも書き換わっていないこと
+    assert bump_version.current_version(dummy_repo) == OLD
+    assert dangling in (dummy_repo / "README.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("marker", ["-", "+", "_"])
+def test_bump_error_shows_dangling_ref_form(dummy_repo: Path, marker: str):
+    # 参照がぶら下がりだけの場合も、エラーメッセージは期待値と同じ値では
+    # なく検出した実表記(例: 1.2.3-)を示すこと
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("@v1.2.3", f"@v{OLD}{marker}"),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(bump_version.BumpError) as excinfo:
+        bump_version.bump(dummy_repo, NEW)
+    assert f"{OLD}{marker}" in str(excinfo.value)
+    assert bump_version.current_version(dummy_repo) == OLD
+
+
+@pytest.mark.parametrize("marker", ["-", "+", "_"])
+def test_check_detects_dangling_suffix_ref(dummy_repo: Path, marker: str):
+    # --check 側もぶら下がり参照を現在版と一致扱いせず、不一致として
+    # 実表記つきで報告すること(bump と check で扱いを対称にする)
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("@v1.2.3", f"@v{OLD}{marker}", 1),
+        encoding="utf-8",
+    )
+
+    problems = bump_version.check(dummy_repo)
+    assert any("README.md" in p for p in problems)
+    assert any(f"{OLD}{marker}" in p for p in problems)
