@@ -1,0 +1,175 @@
+"""scripts/bump_version.py の単体テスト。
+
+一時ディレクトリにダミーの対象ファイル群を作り、bump で全対象が新版数に
+なること、--check の一致/不一致判定、歴史的記述や対象外パターンが
+書き換わらないこと、想定外パターンで fail-closed になることを検証する。
+"""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = REPO_ROOT / "scripts" / "bump_version.py"
+
+spec = importlib.util.spec_from_file_location("bump_version", SCRIPT)
+bump_version = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bump_version)
+
+OLD = "1.2.3"
+NEW = "1.3.0"
+
+
+def _write(root: Path, rel: str, text: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture()
+def dummy_repo(tmp_path: Path) -> Path:
+    _write(
+        tmp_path,
+        "pyproject.toml",
+        '[project]\nname = "rigol-oscilloscope-mcp"\nversion = "1.2.3"\n',
+    )
+    _write(
+        tmp_path,
+        "src/rigol_oscilloscope_mcp/__init__.py",
+        '__version__ = "1.2.3"\n',
+    )
+    # 依存パッケージに自パッケージと同版(1.2.3)があっても書き換えないこと
+    _write(
+        tmp_path,
+        "uv.lock",
+        "[[package]]\n"
+        'name = "some-dependency"\n'
+        'version = "1.2.3"\n'
+        "\n"
+        "[[package]]\n"
+        'name = "rigol-oscilloscope-mcp"\n'
+        'version = "1.2.3"\n'
+        'source = { editable = "." }\n',
+    )
+    _write(
+        tmp_path,
+        ".claude-plugin/plugin.json",
+        '{\n  "name": "rigol-oscilloscope",\n  "version": "1.2.3",\n'
+        '  "args": ["--from", "git+https://example.invalid/repo@v1.2.3", "rigol-oscilloscope-mcp"]\n}\n',
+    )
+    _write(
+        tmp_path,
+        ".codex-plugin/plugin.json",
+        '{\n  "name": "rigol-oscilloscope",\n  "version": "1.2.3"\n}\n',
+    )
+    _write(
+        tmp_path,
+        ".codex-plugin/mcp.json",
+        '{\n  "args": ["--from", "git+https://example.invalid/repo@v1.2.3", "rigol-oscilloscope-mcp"]\n}\n',
+    )
+    # @なしの版数言及と歴史的記述は対象外
+    _write(
+        tmp_path,
+        "README.md",
+        "uvx --from git+https://example.invalid/repo@v1.2.3 rigol-oscilloscope-mcp\n"
+        "既定でタグ(`@v1.2.3`)にバージョンを固定している。\n"
+        "現在の版は v1.2.3 とする。旧版(v0.9.0)の手順は互換のため残す。\n",
+    )
+    # TEST-NETアドレス(192.0.2.10)は版数と似た文字列だが書き換えないこと
+    _write(
+        tmp_path,
+        "docs/Requirements.md",
+        "uvx --from git+https://example.invalid/repo@v1.2.3 rigol-oscilloscope-mcp\n"
+        "IPは192.0.2.10。\n",
+    )
+    return tmp_path
+
+
+def test_bump_updates_all_targets(dummy_repo: Path):
+    summary = bump_version.bump(dummy_repo, NEW)
+
+    assert set(summary) == {
+        "pyproject.toml",
+        "src/rigol_oscilloscope_mcp/__init__.py",
+        "uv.lock",
+        ".claude-plugin/plugin.json",
+        ".codex-plugin/plugin.json",
+        ".codex-plugin/mcp.json",
+        "README.md",
+        "docs/Requirements.md",
+    }
+    assert all(count >= 1 for count in summary.values())
+    assert bump_version.current_version(dummy_repo) == NEW
+    assert '__version__ = "1.3.0"' in (
+        dummy_repo / "src/rigol_oscilloscope_mcp/__init__.py"
+    ).read_text(encoding="utf-8")
+    claude = (dummy_repo / ".claude-plugin/plugin.json").read_text(encoding="utf-8")
+    assert '"version": "1.3.0"' in claude
+    assert "@v1.3.0" in claude
+    readme = (dummy_repo / "README.md").read_text(encoding="utf-8")
+    assert readme.count("@v1.3.0") == 2
+
+
+def test_bump_preserves_non_target_text(dummy_repo: Path):
+    bump_version.bump(dummy_repo, NEW)
+
+    lock = (dummy_repo / "uv.lock").read_text(encoding="utf-8")
+    # 依存パッケージの同版文字列は残り、自パッケージだけが新版数になる
+    assert lock.count('version = "1.2.3"') == 1
+    assert lock.count('version = "1.3.0"') == 1
+    readme = (dummy_repo / "README.md").read_text(encoding="utf-8")
+    assert "現在の版は v1.2.3 とする" in readme  # @なしは対象外
+    assert "旧版(v0.9.0)" in readme  # 歴史的記述は対象外
+    req = (dummy_repo / "docs/Requirements.md").read_text(encoding="utf-8")
+    assert "192.0.2.10" in req
+
+
+def test_check_passes_when_consistent(dummy_repo: Path):
+    assert bump_version.check(dummy_repo) == []
+    bump_version.bump(dummy_repo, NEW)
+    assert bump_version.check(dummy_repo) == []
+
+
+def test_check_detects_mismatch(dummy_repo: Path):
+    path = dummy_repo / ".codex-plugin/plugin.json"
+    path.write_text(path.read_text(encoding="utf-8").replace(OLD, "9.9.9"), encoding="utf-8")
+
+    problems = bump_version.check(dummy_repo)
+    assert problems
+    assert any(".codex-plugin/plugin.json" in p for p in problems)
+
+
+def test_check_detects_stale_at_ref(dummy_repo: Path):
+    path = dummy_repo / "README.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("@v1.2.3", "@v1.2.2", 1), encoding="utf-8")
+
+    problems = bump_version.check(dummy_repo)
+    assert any("README.md" in p for p in problems)
+
+
+def test_bump_fails_closed_on_unexpected_ref(dummy_repo: Path):
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8") + "uvx --from git+https://example.invalid/repo@v9.9.9\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(bump_version.BumpError):
+        bump_version.bump(dummy_repo, NEW)
+    # 失敗時にどのファイルも書き換わっていないこと
+    assert bump_version.current_version(dummy_repo) == OLD
+    assert "@v1.2.3" in (dummy_repo / "README.md").read_text(encoding="utf-8")
+
+
+def test_bump_rejects_invalid_or_same_version(dummy_repo: Path):
+    with pytest.raises(bump_version.BumpError):
+        bump_version.bump(dummy_repo, "1.2")
+    with pytest.raises(bump_version.BumpError):
+        bump_version.bump(dummy_repo, OLD)
+
+
+def test_main_check_exit_codes(dummy_repo: Path):
+    assert bump_version.main(["--root", str(dummy_repo), "--check"]) == 0
+    assert bump_version.main(["--root", str(dummy_repo), NEW]) == 0
+    assert bump_version.main(["--root", str(dummy_repo), "--check"]) == 0
