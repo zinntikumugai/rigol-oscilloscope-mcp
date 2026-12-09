@@ -222,6 +222,51 @@ def test_timeout_s_must_be_finite_positive(
     assert manager.status().connected is False
 
 
+@pytest.mark.parametrize("value", ["0", "-1", "65536", "70000"])
+def test_port_must_be_in_range(
+    manager: ConnectionManager, config: Config, value: str
+) -> None:
+    """--port の範囲外は接続段の DEVICE 系でなく INVALID_PARAMETER。
+
+    config 由来のポートは load_config が 1-65535 を検証するが、CLI 引数は
+    そちらを通らないため、execute() の入口でも検証する。
+    """
+    code, result = execute(
+        ["--port", value, "--address", ADDRESS, "call", "scope_identify"],
+        config=config,
+        manager=manager,
+    )
+    assert code == 1
+    assert result["error"] is True
+    assert result["code"] == "INVALID_PARAMETER"
+    assert manager.status().connected is False
+
+
+def test_port_in_range_is_accepted(
+    manager: ConnectionManager, config: Config
+) -> None:
+    code, result = run_cli(
+        manager, config, "--port", "5555", "call", "scope_identify"
+    )
+    assert code == 0
+    assert result["connected"] is True
+
+
+def test_capture_analysis_note(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """--analyses 付き capture は解析が別アクイジションの注記を返す。"""
+    code, result = run_cli(
+        manager, config, "capture", "--channel", "CH1", "--analyses", "stats"
+    )
+    assert code == 0
+    assert "separate acquisition" in result["analysis_note"]
+
+    code, result = run_cli(manager, config, "capture", "--channel", "CH1")
+    assert code == 0
+    assert "analysis_note" not in result
+
+
 def test_invalid_env_config_returns_json_error(monkeypatch) -> None:
     """環境変数の設定値が不正でも traceback でなく機械可読エラーを返す。"""
     monkeypatch.setenv("RIGOL_MCP_TIMEOUT_S", "not-a-number")

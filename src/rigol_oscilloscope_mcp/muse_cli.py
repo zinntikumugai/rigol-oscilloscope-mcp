@@ -132,6 +132,17 @@ def _cmd_measure(session: CliSession, args: argparse.Namespace) -> dict:
     return result
 
 
+# capture で --analyses を付けた場合の注記。analyze_waveform は service 層で
+# 波形を取り直してから解析するため、連続取得中は同一実行で保存した波形と
+# 別アクイジションになり得る(合成自体は設計どおり。共通層は変えない)
+_ANALYSIS_NOTE = (
+    "analysis is computed from a separate acquisition: analyze_waveform "
+    "re-reads the waveform, so while the acquisition is running it may "
+    "differ from the waveform saved in this run. Stop the acquisition "
+    "first if both must describe the same acquisition."
+)
+
+
 def _cmd_capture(session: CliSession, args: argparse.Namespace) -> dict:
     result: dict[str, Any] = {}
     if not args.no_screenshot:
@@ -148,6 +159,7 @@ def _cmd_capture(session: CliSession, args: argparse.Namespace) -> dict:
             analyses=_split_list(args.analyses),
             max_points=args.max_points,
         )
+        result["analysis_note"] = _ANALYSIS_NOTE
     return result
 
 
@@ -216,6 +228,16 @@ def execute(
                 ErrorCode.INVALID_PARAMETER,
                 f"--timeout-s must be a finite positive number: {args.timeout_s!r}",
                 {"timeout_s": repr(args.timeout_s)},
+            )
+        # --port も入力の時点で検証する。config 由来のポートは load_config が
+        # 1-65535 を検証済みだが、CLI 引数はそちらを通らず、そのまま渡すと
+        # 範囲外が接続段の DEVICE_NOT_FOUND 等に化けて、不正入力と機器異常の
+        # 区別がつかなくなるため
+        if args.port is not None and not (1 <= args.port <= 65535):
+            raise ScopeError(
+                ErrorCode.INVALID_PARAMETER,
+                f"--port must be in the range 1-65535: {args.port!r}",
+                {"port": args.port},
             )
         # 設定解決・マネージャ構築もエラーハンドリングの内側に置く。
         # 環境変数の不正値などで ScopeError がここから漏れると、機械可読
@@ -304,7 +326,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_capture.add_argument("--no-screenshot", action="store_true")
     p_capture.add_argument("--no-waveform", action="store_true")
     p_capture.add_argument(
-        "--analyses", help="comma-separated host analyses (stats,fft,pulse,...)"
+        "--analyses",
+        help="comma-separated host analyses (stats,fft,pulse,...); note: "
+        "analysis re-reads the waveform, so on a running acquisition it may "
+        "cover a different acquisition than the saved waveform",
     )
     return parser
 
