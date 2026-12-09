@@ -37,9 +37,14 @@ SEMVER_RE = re.compile(rf"^{SEMVER}$")
 # (- + _)の後に何も続かない「ぶら下がり」(例: @v1.2.3-)もマーカー込み
 # で拾う。拾い漏らすと bump は正常な参照だけ書き換えて残し、--check は
 # 一致扱いで通過してしまうため、両者で対称に想定外として扱う。
+# さらに区切りなしで英字が続く @v1.2.3rc1 / @v1.2.3beta のような参照も
+# 取りこぼさないよう、@v の直後に続く版数らしい連続(数字・ドット・
+# 英数字・-+_)を丸ごと1つの値として拾う。マーカー開始を要求する形だと
+# rc1 を現在版 1.2.3 に切り詰めて検出してしまい、bump は紛らわしい
+# エラー表示に、--check は検出漏れで通過になってしまう。
 SEMVER_END = r"(?![\d.+\-A-Za-z_])"
 AT_REF_RE = re.compile(rf"@v({SEMVER}){SEMVER_END}")
-AT_REF_LOOSE_RE = re.compile(r"@v(\d+(?:\.\d+)+(?:[-+_][0-9A-Za-z._-]*)?)")
+AT_REF_LOOSE_RE = re.compile(r"@v(\d[0-9A-Za-z.+\-_]*)")
 JSON_VERSION_RE = re.compile(rf'"version"\s*:\s*"({SEMVER}){SEMVER_END}"')
 JSON_VERSION_LOOSE_RE = re.compile(r'"version"\s*:\s*"([^"]*)"')
 TOML_VERSION_RE = re.compile(rf'(?m)^version\s*=\s*"({SEMVER}){SEMVER_END}"$')
@@ -245,9 +250,11 @@ def check(root: Path) -> list[str]:
                 )
         if "at_ref" in kinds:
             if _distinct(AT_REF_LOOSE_RE, text) != [current]:
+                # 値だけでは期待値と同形に見える場合があるため、検出した
+                # 参照を @v 付きの実表記のまま示す(bump 側と揃える)
+                raw = sorted({m.group(0) for m in AT_REF_LOOSE_RE.finditer(text)})
                 problems.append(
-                    f"{rel}: @v pinned reference does not match @v{current}: "
-                    f"{_distinct(AT_REF_LOOSE_RE, text)}"
+                    f"{rel}: @v pinned reference does not match @v{current}: {raw}"
                 )
     return problems
 

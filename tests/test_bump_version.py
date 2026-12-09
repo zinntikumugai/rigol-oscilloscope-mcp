@@ -438,3 +438,43 @@ def test_check_detects_dangling_suffix_ref(dummy_repo: Path, marker: str):
     problems = bump_version.check(dummy_repo)
     assert any("README.md" in p for p in problems)
     assert any(f"{OLD}{marker}" in p for p in problems)
+
+
+@pytest.mark.parametrize("suffix", ["rc1", "beta", "a12"])
+def test_bump_fails_closed_on_delimiterless_suffix_ref(dummy_repo: Path, suffix: str):
+    # 区切りなしで英字が続く @v1.2.3rc1 / @v1.2.3beta や、英字の後に数字が
+    # 続く @v1.2.3a12 は、現在版 1.2.3 とは別物として想定外に検出すること
+    # (loose パターンが英字サフィックスを取りこぼすと、bump は検出値を
+    # 1.2.3 に切り詰めて紛らわしいエラーを出し、--check は一致扱いで
+    # 通過してしまう)
+    ref = f"@v{OLD}{suffix}"
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + f"uvx --from git+https://example.invalid/repo{ref}\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(bump_version.BumpError) as excinfo:
+        bump_version.bump(dummy_repo, NEW)
+    # エラーメッセージに切り詰めていない実表記(@v付き)が含まれること
+    assert ref in str(excinfo.value)
+    # 失敗時にどのファイルも書き換わっていないこと
+    assert bump_version.current_version(dummy_repo) == OLD
+    assert ref in (dummy_repo / "README.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("suffix", ["rc1", "beta", "a12"])
+def test_check_detects_delimiterless_suffix_ref(dummy_repo: Path, suffix: str):
+    # --check 側も区切りなしサフィックス付き参照を現在版と一致扱いせず、
+    # 不一致として実表記つきで報告すること(bump と check で扱いを対称にする)
+    ref = f"@v{OLD}{suffix}"
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("@v1.2.3", ref, 1),
+        encoding="utf-8",
+    )
+
+    problems = bump_version.check(dummy_repo)
+    assert any("README.md" in p for p in problems)
+    assert any(ref in p for p in problems)
