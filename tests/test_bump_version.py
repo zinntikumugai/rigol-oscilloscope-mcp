@@ -173,3 +173,69 @@ def test_main_check_exit_codes(dummy_repo: Path):
     assert bump_version.main(["--root", str(dummy_repo), "--check"]) == 0
     assert bump_version.main(["--root", str(dummy_repo), NEW]) == 0
     assert bump_version.main(["--root", str(dummy_repo), "--check"]) == 0
+
+
+def test_bump_fails_closed_on_longer_version_ref(dummy_repo: Path):
+    # 現在の版数(1.2.3)を前方一致で含む長い版数 @v1.2.30 は、部分一致で
+    # 書き換えず、想定外として検出すること
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "uvx --from git+https://example.invalid/repo@v1.2.30\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(bump_version.BumpError):
+        bump_version.bump(dummy_repo, NEW)
+    # 失敗時にどのファイルも書き換わっていないこと
+    assert bump_version.current_version(dummy_repo) == OLD
+    assert "@v1.2.30" in (dummy_repo / "README.md").read_text(encoding="utf-8")
+
+
+def test_bump_fails_closed_on_extra_component_ref(dummy_repo: Path):
+    # 4要素の @v1.2.3.5 は、境界がないと現在版 1.2.3 の前方一致で一致扱いされ
+    # @v1.3.0.5 に化ける。部分一致で書き換えず想定外として検出すること
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "uvx --from git+https://example.invalid/repo@v1.2.3.5\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(bump_version.BumpError):
+        bump_version.bump(dummy_repo, NEW)
+    assert bump_version.current_version(dummy_repo) == OLD
+    assert "@v1.2.3.5" in (dummy_repo / "README.md").read_text(encoding="utf-8")
+
+
+def test_check_detects_longer_version_ref(dummy_repo: Path):
+    # --check 側も同じ境界条件で、長い版数を現在版と一致扱いしないこと
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("@v1.2.3", "@v1.2.30", 1),
+        encoding="utf-8",
+    )
+
+    problems = bump_version.check(dummy_repo)
+    assert any("README.md" in p for p in problems)
+
+
+def test_check_detects_extra_component_ref(dummy_repo: Path):
+    # --check 側も、4要素の参照を現在版の前方一致で一致扱いしないこと
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("@v1.2.3", "@v1.2.3.5", 1),
+        encoding="utf-8",
+    )
+
+    problems = bump_version.check(dummy_repo)
+    assert any("README.md" in p for p in problems)
+
+
+def test_main_messages_are_english(dummy_repo: Path, capsys: pytest.CaptureFixture):
+    # AGENTS.md の言語規則: 実行時に外部へ出る文字列は英語
+    assert bump_version.main(["--root", str(dummy_repo), "--check"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out.startswith("OK:")
+    assert captured.out.isascii()
+    assert captured.err.isascii()

@@ -27,10 +27,18 @@ from pathlib import Path
 
 SEMVER = r"\d+\.\d+\.\d+"
 SEMVER_RE = re.compile(rf"^{SEMVER}$")
-AT_REF_RE = re.compile(rf"@v({SEMVER})")
-JSON_VERSION_RE = re.compile(rf'"version"\s*:\s*"({SEMVER})"')
-TOML_VERSION_RE = re.compile(rf'(?m)^version\s*=\s*"({SEMVER})"$')
-DUNDER_VERSION_RE = re.compile(rf'^__version__\s*=\s*"({SEMVER})"$', re.MULTILINE)
+# 版数の直後に版数文字(数字またはピリオド)が続く場合は一致させない境界。
+# @v1.2.3.5 のような長い版数を現在版 1.2.3 と部分一致させて書き換えて
+# しまう(参照が化ける)のを防ぐ。検出側は AT_REF_LOOSE_RE で広く拾い、
+# 境界で終わらない参照も想定外として fail-closed にする。
+SEMVER_END = r"(?![\d.])"
+AT_REF_RE = re.compile(rf"@v({SEMVER}){SEMVER_END}")
+AT_REF_LOOSE_RE = re.compile(r"@v(\d+(?:\.\d+)+)")
+JSON_VERSION_RE = re.compile(rf'"version"\s*:\s*"({SEMVER}){SEMVER_END}"')
+TOML_VERSION_RE = re.compile(rf'(?m)^version\s*=\s*"({SEMVER}){SEMVER_END}"$')
+DUNDER_VERSION_RE = re.compile(
+    rf'^__version__\s*=\s*"({SEMVER}){SEMVER_END}"$', re.MULTILINE
+)
 
 PACKAGE_NAME = "rigol-oscilloscope-mcp"
 
@@ -56,7 +64,7 @@ def current_version(root: Path) -> str:
     """pyproject.toml の project.version を正として現在の版数を返す。"""
     pyproject = root / "pyproject.toml"
     if not pyproject.is_file():
-        raise BumpError(f"pyproject.toml が見つからない: {pyproject}")
+        raise BumpError(f"pyproject.toml not found: {pyproject}")
     data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
     return data["project"]["version"]
 
@@ -76,7 +84,7 @@ def _replace_field(
     found = _distinct(pattern, text)
     if found != [old]:
         raise BumpError(
-            f"{rel}: 版数フィールドの値が想定と異なる: {found} (想定: [{old!r}])"
+            f"{rel}: unexpected version field value(s): {found} (expected: [{old!r}])"
         )
     count = len(pattern.findall(text))
     return pattern.sub(lambda m: m.group(0).replace(old, new), text), count
@@ -84,12 +92,14 @@ def _replace_field(
 
 def _replace_at_refs(rel: str, text: str, old: str, new: str) -> tuple[str, int]:
     found = _distinct(AT_REF_RE, text)
-    if found != [old]:
+    loose = _distinct(AT_REF_LOOSE_RE, text)
+    if found != [old] or loose != [old]:
         raise BumpError(
-            f"{rel}: @v 固定参照の版数が想定と異なる: {found} (想定: [{old!r}])"
+            f"{rel}: unexpected @v pinned reference version(s): {loose} "
+            f"(expected: [{old!r}])"
         )
-    count = text.count(f"@v{old}")
-    return text.replace(f"@v{old}", f"@v{new}"), count
+    count = len(AT_REF_RE.findall(text))
+    return AT_REF_RE.sub(f"@v{new}", text), count
 
 
 def _replace_uv_lock(rel: str, text: str, old: str, new: str) -> tuple[str, int]:
@@ -101,12 +111,16 @@ def _replace_uv_lock(rel: str, text: str, old: str, new: str) -> tuple[str, int]
         if head.startswith(f'name = "{PACKAGE_NAME}"'):
             hits.append(i)
     if len(hits) != 1:
-        raise BumpError(f"{rel}: 自パッケージ({PACKAGE_NAME})のブロックが {len(hits)} 件ある")
+        raise BumpError(
+            f"{rel}: expected exactly one package block for {PACKAGE_NAME}, "
+            f"found {len(hits)}"
+        )
     chunk = chunks[hits[0]]
     found = TOML_VERSION_RE.findall(chunk)
     if found != [old]:
         raise BumpError(
-            f"{rel}: 自パッケージの version が想定と異なる: {found} (想定: [{old!r}])"
+            f"{rel}: unexpected version for package {PACKAGE_NAME}: {found} "
+            f"(expected: [{old!r}])"
         )
     chunks[hits[0]] = TOML_VERSION_RE.sub(f'version = "{new}"', chunk, count=1)
     return "[[package]]".join(chunks), 1
@@ -139,16 +153,16 @@ def bump(root: Path, new: str) -> dict[str, int]:
     ずに BumpError を送出する。
     """
     if not SEMVER_RE.match(new):
-        raise BumpError(f"版数の形式が不正: {new!r} (X.Y.Z で指定すること)")
+        raise BumpError(f"invalid version format: {new!r} (expected X.Y.Z)")
     old = current_version(root)
     if new == old:
-        raise BumpError(f"現在の版数と同じ: {new}")
+        raise BumpError(f"new version equals the current version: {new}")
 
     planned: list[tuple[Path, str, str, int]] = []
     for rel, kinds in TARGETS:
         path = root / rel
         if not path.is_file():
-            raise BumpError(f"対象ファイルが見つからない: {rel}")
+            raise BumpError(f"target file not found: {rel}")
         text = path.read_text(encoding="utf-8")
         new_text, count = _transform(rel, kinds, text, old, new)
         planned.append((path, rel, new_text, count))
@@ -171,23 +185,23 @@ def check(root: Path) -> list[str]:
     for rel, kinds in TARGETS:
         path = root / rel
         if not path.is_file():
-            problems.append(f"{rel}: ファイルが見つからない")
+            problems.append(f"{rel}: file not found")
             continue
         text = path.read_text(encoding="utf-8")
         if "toml_version" in kinds:
             if _distinct(TOML_VERSION_RE, text) != [current]:
                 problems.append(
-                    f"{rel}: version フィールドが {current} と一致しない: {_distinct(TOML_VERSION_RE, text)}"
+                    f"{rel}: version field does not match {current}: {_distinct(TOML_VERSION_RE, text)}"
                 )
         if "dunder_version" in kinds:
             if _distinct(DUNDER_VERSION_RE, text) != [current]:
                 problems.append(
-                    f"{rel}: __version__ が {current} と一致しない: {_distinct(DUNDER_VERSION_RE, text)}"
+                    f"{rel}: __version__ does not match {current}: {_distinct(DUNDER_VERSION_RE, text)}"
                 )
         if "json_version" in kinds:
             if _distinct(JSON_VERSION_RE, text) != [current]:
                 problems.append(
-                    f"{rel}: version フィールドが {current} と一致しない: {_distinct(JSON_VERSION_RE, text)}"
+                    f"{rel}: version field does not match {current}: {_distinct(JSON_VERSION_RE, text)}"
                 )
         if "uv_lock" in kinds:
             chunks = text.split("[[package]]")
@@ -197,29 +211,30 @@ def check(root: Path) -> list[str]:
             found = TOML_VERSION_RE.findall(self_chunks[0]) if len(self_chunks) == 1 else []
             if found != [current]:
                 problems.append(
-                    f"{rel}: 自パッケージの version が {current} と一致しない: {found}"
+                    f"{rel}: package version does not match {current}: {found}"
                 )
         if "at_ref" in kinds:
-            if _distinct(AT_REF_RE, text) != [current]:
+            if _distinct(AT_REF_LOOSE_RE, text) != [current]:
                 problems.append(
-                    f"{rel}: @v 固定参照が @v{current} と一致しない: {_distinct(AT_REF_RE, text)}"
+                    f"{rel}: @v pinned reference does not match @v{current}: "
+                    f"{_distinct(AT_REF_LOOSE_RE, text)}"
                 )
     return problems
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="pyproject.toml を正として版数を全対象ファイルへ一括反映する"
+        description="Propagate the version in pyproject.toml to all release-synced files"
     )
-    parser.add_argument("version", nargs="?", help="新しい版数 (X.Y.Z)")
+    parser.add_argument("version", nargs="?", help="new version (X.Y.Z)")
     parser.add_argument(
-        "--check", action="store_true", help="書き換えず、版数の整合だけを検証する"
+        "--check", action="store_true", help="verify version consistency without rewriting"
     )
     parser.add_argument(
         "--root",
         type=Path,
         default=Path(__file__).resolve().parent.parent,
-        help="リポジトリルート (既定: スクリプトの親の親)",
+        help="repository root (default: two levels above this script)",
     )
     args = parser.parse_args(argv)
 
@@ -227,22 +242,22 @@ def main(argv: list[str] | None = None) -> int:
         problems = check(args.root)
         if problems:
             for problem in problems:
-                print(f"不一致: {problem}", file=sys.stderr)
+                print(f"MISMATCH: {problem}", file=sys.stderr)
             return 1
-        print(f"OK: 全対象が pyproject の版数 ({current_version(args.root)}) と一致")
+        print(f"OK: all targets match the pyproject version ({current_version(args.root)})")
         return 0
 
     if args.version is None:
-        parser.error("新しい版数か --check のいずれかを指定すること")
+        parser.error("specify a new version or --check")
     try:
         old = current_version(args.root)
         summary = bump(args.root, args.version)
     except BumpError as e:
-        print(f"エラー: {e}", file=sys.stderr)
+        print(f"error: {e}", file=sys.stderr)
         return 1
-    print(f"版数を {old} -> {args.version} に更新した:")
+    print(f"Updated version {old} -> {args.version}:")
     for rel, count in summary.items():
-        print(f"  {rel}: {count} 箇所")
+        print(f"  {rel}: {count} replacement(s)")
     return 0
 
 
