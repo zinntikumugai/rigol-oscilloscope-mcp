@@ -31,7 +31,13 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from .cli_dispatch import CliSession, call_tool, validate_tool_args
+from .cli_dispatch import (
+    CliSession,
+    call_tool,
+    validate_setup_values,
+    validate_static_call,
+    validate_tool_args,
+)
 from .config import Config, load_config
 from .errors import ErrorCode, ScopeError
 from .safety import AuditLogger
@@ -133,7 +139,12 @@ def _run_with_timeout(seconds: float, fn: Callable[[], dict]) -> dict:
 # --------------------------------------------------------------------------
 
 
-def _cmd_call(session: CliSession, args: argparse.Namespace) -> dict:
+def _parse_call_args(args: argparse.Namespace) -> dict:
+    """`call` の --args を JSON として読み、オブジェクトであることを確かめる。
+
+    ロック取得・接続の前に呼べるよう、セッションには触れない
+    (execute の事前検証が使う)。
+    """
     raw = sys.stdin.read() if args.args == "-" else args.args
     try:
         tool_args = json.loads(raw) if raw else {}
@@ -151,6 +162,14 @@ def _cmd_call(session: CliSession, args: argparse.Namespace) -> dict:
             "--args must be a JSON object",
             {"tool": args.tool},
         )
+    return tool_args
+
+
+def _cmd_call(session: CliSession, args: argparse.Namespace) -> dict:
+    # 事前検証で読み済みならそれを使う(stdin を二度読みしない)
+    tool_args = getattr(args, "parsed_tool_args", None)
+    if tool_args is None:
+        tool_args = _parse_call_args(args)
     return call_tool(session, args.tool, tool_args)
 
 
@@ -225,13 +244,14 @@ _SETUP_SECTIONS: dict[str, str] = {
 }
 
 
-def _cmd_setup(session: CliSession, args: argparse.Namespace) -> dict:
-    """設定変更をまとめて行う: 検証 → 変更前 state → 退避 → 適用 → 変更後 state。
+def _parse_setup_plan(
+    session: CliSession, args: argparse.Namespace
+) -> list[tuple[str, dict]]:
+    """`setup` の --set を読み、セクション単位の静的検証まで済ませた計画を返す。
 
-    全セクションの引数を検証し終えるまでは SCPI を1つも送らない
-    (途中のセクションだけ適用された状態を作らない)。退避(save_setup)は
-    既定で取り、--no-restore-point で省略できる。退避先は結果に含める
-    ので、戻すときは restore_setup(PR-3 の承認フロー)で使える。
+    セクション名・引数名・必須・型・昇格(impedance="50" 等)はここで全件
+    検証する。ロック取得・接続の前に呼べる(execute の事前検証が使う)。
+    値の範囲・enum の検証は接続後に validate_setup_values が担う。
     """
     raw = sys.stdin.read() if args.set == "-" else args.set
     try:
@@ -268,9 +288,28 @@ def _cmd_setup(session: CliSession, args: argparse.Namespace) -> dict:
                 f"setup section {section!r} must be a JSON object",
                 {"section": section},
             )
-        # 引数名と昇格(impedance="50" 等)を、変更を始める前に全件検証する
         validate_tool_args(session, tool, tool_args)
         plan.append((tool, tool_args))
+    return plan
+
+
+def _cmd_setup(session: CliSession, args: argparse.Namespace) -> dict:
+    """設定変更をまとめて行う: 検証 → 変更前 state → 退避 → 適用 → 変更後 state。
+
+    全セクションの検証(静的な引数検査 + 値の範囲・enum 検証)が終わるまで
+    変更系コマンドは1つも送らない(途中のセクションだけ適用された状態を
+    作らない)。退避(save_setup)は既定で取り、--no-restore-point で省略
+    できる。退避先は結果に含めるので、戻すときは restore_setup
+    (PR-3 の承認フロー)で使える。
+    """
+    # 事前検証で読み済みならそれを使う(stdin を二度読みしない)
+    plan = getattr(args, "setup_plan", None)
+    if plan is None:
+        plan = _parse_setup_plan(session, args)
+    # 値の検証は接続が要る(driver のプロファイル依存)ため、接続後・
+    # 変更開始前に全セクション分を先行させる。不正があれば変更も
+    # 退避も始めない
+    validate_setup_values(session, plan)
 
     result: dict[str, Any] = {"before": session.get_state()}
     if not args.no_restore_point:
@@ -314,6 +353,27 @@ _COMMANDS: dict[str, Callable[[CliSession, argparse.Namespace], dict]] = {
 # --------------------------------------------------------------------------
 # 実行の枠組み
 # --------------------------------------------------------------------------
+
+
+def _prevalidate(args: argparse.Namespace, session: CliSession) -> None:
+    """ロック取得・接続の前に済ませられる検証をここで終わらせる。
+
+    - call: --args の JSON 読みと静的検証(Tool の有無・承認クラス・
+      引数名/必須/型/昇格)
+    - setup: --set の読みとセクション単位の静的検証
+
+    不正な呼び出しが、機器を掴んでから失敗したり、他実行中だと
+    INVALID_PARAMETER でなく SCOPE_BUSY に化けたりしないようにする。
+    読み結果は args に持たせ、コマンド本体が stdin を二度読まない
+    ようにする。値の範囲・enum などプロファイル依存の検証は接続が
+    要るため対象外(setup は接続後に validate_setup_values が担う)。
+    """
+    if args.command == "call":
+        tool_args = _parse_call_args(args)
+        validate_static_call(args.tool, tool_args)
+        args.parsed_tool_args = tool_args
+    elif args.command == "setup":
+        args.setup_plan = _parse_setup_plan(session, args)
 
 
 def execute(
@@ -388,8 +448,10 @@ def execute(
         if resolved_manager is None:
             resolved_manager = _build_manager(resolved_config)
         session = CliSession(resolved_config, resolved_manager)
-        # 接続から切断までをロックで直列化する。パラメータ検証はロックの
-        # 外で済ませてあるので、不正な呼び出しが機器を占有することはない
+        # 静的に検証できるものはロック取得・接続の前に済ませる
+        # (不正な呼び出しが機器を占有したり SCOPE_BUSY に化けたりしない)
+        _prevalidate(args, session)
+        # 接続から切断までをロックで直列化する
         resolved_lock_path = (
             lock_path if lock_path is not None else _default_lock_path()
         )

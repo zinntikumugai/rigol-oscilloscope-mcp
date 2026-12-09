@@ -20,12 +20,26 @@ MCP サーバー(server.py)の Tool 本体は service / driver 層への薄い�
 from __future__ import annotations
 
 import inspect
+import math
+import types
+import typing
 from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
 from . import service
 from .config import Config
+from .driver.parsers import parse_nr3
+from .driver.scope import (
+    COUPLINGS,
+    IMPEDANCES,
+    ScopeDriver,
+    _ACQUIRE_BITS_MODE,
+    _ACQUIRE_PREFIX,
+    _TRIGGER_COMMON_ITEMS,
+    _TRIGGER_SUBTREES,
+    _video_lines,
+)
 from .errors import ErrorCode, ScopeError
 from .safety import AuditLogger, ConfirmTokenStore, OperationClass, classify
 from .service import ConnectionManager, ConnectionStatus, ControlService
@@ -61,8 +75,25 @@ def check_escalation(tool: str, args: dict) -> None:
     RESTRICTED_WRITE として PR-3 の承認フラグ行きであり、SAFE_WRITE の
     dispatch では実行しない。判定は ControlService と同じ
     `_is_restricted_impedance` を使う(判定を二重に持ってずらさない)。
+
+    文字列でない impedance は型として弾く。`_is_restricted_impedance` は
+    文字列以外に false を返す一方、ControlService の setter は `str(v)`
+    変換してから driver へ渡すため、JSON 数値の `50` を素通しすると
+    承認なしで 50Ω 設定が SCPI 送信されてしまう(昇格判定の迂回になる)。
     """
-    if tool == "configure_channel" and _is_restricted_impedance(args.get("impedance")):
+    if tool != "configure_channel":
+        return
+    impedance = args.get("impedance")
+    if impedance is None:
+        return
+    if not isinstance(impedance, str):
+        raise ScopeError(
+            ErrorCode.INVALID_PARAMETER,
+            "configure_channel impedance must be a string "
+            f"('1M' or '50'): {impedance!r}",
+            {"tool": tool, "impedance": repr(impedance)},
+        )
+    if _is_restricted_impedance(impedance):
         raise ScopeError(
             ErrorCode.INVALID_PARAMETER,
             "configure_channel with impedance='50' escalates to "
@@ -72,13 +103,90 @@ def check_escalation(tool: str, args: dict) -> None:
         )
 
 
-def validate_tool_args(session: CliSession, tool: str, args: dict) -> None:
+def _value_matches_type(value: Any, hint: Any) -> bool:
+    """JSON 値が型注釈に合うか(単純型のみ。判定できない注釈は素通し)。
+
+    CLI は任意の JSON を受けるため、メソッドの型注釈はそのままでは効かない。
+    MCP 経路ではスキーマが保証する型を、CLI でも dispatch 前に検査する。
+    特に文字列注釈の引数へ数値を渡すと、共通層の setter が `str(v)` 変換で
+    解釈を変えてしまう(例: impedance の数値 50)ため、ここで型として弾く。
+    float 注釈へ int を渡すのは JSON の数値として自然なので許す。
+    """
+    origin = typing.get_origin(hint)
+    if origin in (types.UnionType, typing.Union):
+        return any(
+            _value_matches_type(value, option) for option in typing.get_args(hint)
+        )
+    if hint is type(None):
+        return value is None
+    if hint is str:
+        return isinstance(value, str)
+    if hint is bool:
+        return isinstance(value, bool)
+    if hint is int:
+        return isinstance(value, int) and not isinstance(value, bool)
+    if hint is float:
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+        )
+    if hint is dict or origin is dict:
+        return isinstance(value, dict)
+    if hint is list or origin is list:
+        if not isinstance(value, list):
+            return False
+        element_hints = typing.get_args(hint)
+        if element_hints:
+            return all(
+                _value_matches_type(item, element_hints[0]) for item in value
+            )
+        return True
+    return True
+
+
+#: setup のセクションになる configure Tool は「変更項目ゼロ」を共通層
+#: (ControlService)が INVALID_PARAMETER にする。同じ規則を静的検証でも
+#: 先に適用し、setup が適用開始前に全体を弾けるようにする
+_EMPTY_REQUEST_TOOLS = frozenset(
+    {
+        "configure_channel",
+        "configure_timebase",
+        "configure_trigger",
+        "configure_acquisition",
+    }
+)
+
+
+def _check_not_empty_request(tool: str, args: dict) -> None:
+    if tool not in _EMPTY_REQUEST_TOOLS:
+        return
+    # configure_channel の channel は対象指定であって変更項目ではない
+    specified = [
+        key
+        for key, value in args.items()
+        if value is not None and not (tool == "configure_channel" and key == "channel")
+    ]
+    if not specified:
+        raise ScopeError(
+            ErrorCode.INVALID_PARAMETER,
+            f"No item to change was specified for tool {tool!r}",
+            {"tool": tool},
+        )
+
+
+def validate_tool_args(session: CliSession | None, tool: str, args: dict) -> None:
     """dispatch 前の引数検査(SCPI は送らない)。
 
-    引数名がメソッドのシグネチャに無いもの・昇格する呼び方を
-    INVALID_PARAMETER で弾く。複合コマンド(setup)が「全項目を検証してから
-    変更を始める」ためにも使う。値そのものの範囲検証は共通層
-    (ControlService / driver)が実行時に担う。
+    引数名がメソッドのシグネチャに無いもの・必須引数の欠落・型注釈に
+    合わない値・昇格する呼び方を INVALID_PARAMETER で弾く。接続前に
+    呼べる静的検証であり、複合コマンド(setup)が「全項目を検証してから
+    変更を始める」ためにも使う。値そのものの範囲・enum 検証は共通層
+    (ControlService / driver)が実行時に担う(setup では
+    `validate_setup_values` が同じ検証を適用前に先行させる)。
+
+    `session` は互換のために受けるが、検査は CliSession のメソッド
+    シグネチャだけを見る(機器には触れない)。
     """
     method_name = DISPATCH.get(tool)
     if method_name is None:
@@ -88,7 +196,12 @@ def validate_tool_args(session: CliSession, tool: str, args: dict) -> None:
             "(unknown name, or not implemented in the CLI yet)",
             {"tool": tool},
         )
-    params = inspect.signature(getattr(session, method_name)).parameters
+    method = getattr(CliSession, method_name)
+    params = {
+        name: param
+        for name, param in inspect.signature(method).parameters.items()
+        if name != "self"
+    }
     unknown = sorted(set(args) - set(params))
     if unknown:
         raise ScopeError(
@@ -96,7 +209,281 @@ def validate_tool_args(session: CliSession, tool: str, args: dict) -> None:
             f"Invalid arguments for tool {tool!r}: unknown {unknown}",
             {"tool": tool, "unknown": unknown},
         )
+    missing = sorted(
+        name
+        for name, param in params.items()
+        if param.default is inspect.Parameter.empty
+        and param.kind
+        not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+        and name not in args
+    )
+    if missing:
+        raise ScopeError(
+            ErrorCode.INVALID_PARAMETER,
+            f"Invalid arguments for tool {tool!r}: missing required {missing}",
+            {"tool": tool, "missing": missing},
+        )
+    try:
+        hints = typing.get_type_hints(method)
+    except Exception:  # noqa: BLE001 - 注釈を解決できなければ型検査は共通層に委ねる
+        hints = {}
+    for name, value in args.items():
+        hint = hints.get(name)
+        if hint is not None and not _value_matches_type(value, hint):
+            raise ScopeError(
+                ErrorCode.INVALID_PARAMETER,
+                f"Argument {name!r} for tool {tool!r} has the wrong type: "
+                f"{value!r}",
+                {"tool": tool, "argument": name, "value": repr(value)},
+            )
+    _check_not_empty_request(tool, args)
     check_escalation(tool, args)
+
+
+def validate_static_call(tool: str, args: dict) -> None:
+    """`call` の静的検証一式(Tool の有無・承認クラス・引数。SCPI は送らない)。
+
+    接続もロック取得もしていない段階で呼べるため、muse_cli が不正な
+    呼び出しを機器占有前に弾くために使う。`call_tool` 自身も dispatch
+    直前に同じ検証を通す(直接呼ばれた場合の fail-closed)。
+    """
+    if not isinstance(args, dict):
+        raise ScopeError(
+            ErrorCode.INVALID_PARAMETER,
+            "Tool arguments must be a JSON object",
+            {"tool": tool},
+        )
+    if DISPATCH.get(tool) is None:
+        raise ScopeError(
+            ErrorCode.INVALID_PARAMETER,
+            f"Tool not available via CLI: {tool!r} "
+            "(unknown name, or not implemented in the CLI yet)",
+            {"tool": tool},
+        )
+    # dispatch 表に誤って承認必須クラスが混ざっても実行しないための二重防御。
+    # RESTRICTED / DANGEROUS は PR-3 の承認フラグ経由でのみ開く
+    if classify(tool) in (
+        OperationClass.RESTRICTED_WRITE,
+        OperationClass.DANGEROUS_WRITE,
+    ):
+        raise ScopeError(
+            ErrorCode.INVALID_PARAMETER,
+            f"Tool requires approval and is not available via CLI: {tool!r}",
+            {"tool": tool},
+        )
+    # 引数名・必須・型・昇格を、SCPI を送る前に検証する(シグネチャ
+    # 参照だけなので、接続もセッションも要らない)
+    validate_tool_args(None, tool, args)
+
+
+# ---------------------------------------------------------------------------
+# setup 用の値検証(適用前に全セクション分を先行させる)
+#
+# ControlService の configure_* は項目ごとに「検証 → 送信」を行うため、
+# 複数セクションを続けて適用すると、後段セクションの不正で先行セクション
+# だけ変更された状態が残り得る。setup はそれを防ぐため、接続後に・変更を
+# 始める前に、全セクションの値検証をここで先行させる。検証規則は二重に
+# 持たず、driver 自身の検証部品(送信しない plan / check 系)をそのまま使う。
+# 読み取りクエリ(現在のトリガ種別・取得モードの確認)だけは起こり得るが、
+# 変更系コマンドは1つも送らない。
+# ---------------------------------------------------------------------------
+
+_CHANNEL_BASIC_KEYS = frozenset(
+    {
+        "enabled",
+        "scale_v_per_div",
+        "offset_v",
+        "coupling",
+        "probe_ratio",
+        "bandwidth_limit",
+        "impedance",
+    }
+)
+
+_TIMEBASE_BASIC_KEYS = frozenset({"scale_s_per_div", "position_s", "mode"})
+
+
+def _validate_channel_values(driver: ScopeDriver, args: dict) -> None:
+    channel = args["channel"]
+    driver._channel_number(channel)
+    if args.get("coupling") is not None:
+        ScopeDriver._validate_choice(args["coupling"], COUPLINGS, "coupling")
+    if args.get("impedance") is not None:
+        # "50" は静的検証で昇格として拒否済み。ここでは driver と同じ
+        # 選択肢検証と capability ゲートを先行させる
+        ScopeDriver._validate_choice(
+            args["impedance"], IMPEDANCES, "input impedance"
+        )
+        driver._require("impedance_control", "setting the input impedance")
+    if args.get("probe_ratio") is not None:
+        driver._validate_probe_ratio(float(args["probe_ratio"]))
+    if args.get("bandwidth_limit"):
+        driver._required_dialect("bwlimit_on", "enabling the bandwidth limit")
+    extras = {
+        key: value
+        for key, value in args.items()
+        if key not in _CHANNEL_BASIC_KEYS and key != "channel" and value is not None
+    }
+    if extras:
+        driver.plan_channel_extras(channel, **extras)
+
+
+def _validate_timebase_values(driver: ScopeDriver, args: dict) -> None:
+    if args.get("mode") is not None:
+        driver.check_timebase_mode(args["mode"])
+    extras = {
+        key: value
+        for key, value in args.items()
+        if key not in _TIMEBASE_BASIC_KEYS and value is not None
+    }
+    if extras:
+        driver.plan_timebase_extras(**extras)
+
+
+def _validate_trigger_values(driver: ScopeDriver, args: dict) -> None:
+    """driver.configure_trigger の「送信前の検証」だけを同じ部品で先行させる。"""
+    trigger_type = args.get("type")
+    merged: dict = dict(args.get("settings") or {})
+    for key in ("source", "level_v", "slope"):
+        if args.get(key) is not None:
+            merged[key] = args[key]
+    driver._writable_trigger_types()
+    if trigger_type is not None:
+        types = driver._trigger_types_with(name=trigger_type)
+        subtree_name = trigger_type
+    else:
+        subtree_name = driver._trigger_type()
+        types = driver._trigger_types_with(name=subtree_name)
+    subtree = _TRIGGER_SUBTREES.get(subtree_name) if subtree_name in types else None
+    if subtree is None:
+        raise ScopeError(
+            ErrorCode.UNSUPPORTED_FEATURE,
+            f"trigger type '{subtree_name}' is unverified in this model's profile",
+            {
+                "trigger_type": subtree_name,
+                "profile": driver.profile.name,
+                "supported": sorted(types),
+            },
+        )
+    prefix, items = subtree
+    allowed = [key for key, _, _ in items]
+    unknown = sorted(key for key in merged if key not in allowed)
+    if unknown:
+        raise ScopeError(
+            ErrorCode.INVALID_PARAMETER,
+            f"the {subtree_name} trigger does not have these settings: {unknown}",
+            {"type": subtree_name, "unknown": unknown, "allowed": allowed},
+        )
+    if args.get("noise_reject") is not None:
+        driver._require("trigger_noise_reject", "trigger noise rejection")
+    # 値の変換・範囲検証は driver の送信計画そのものに委ねる(送らない)
+    driver._command_plan(prefix, 0, items, merged)
+    driver._command_plan(
+        ":TRIGger",
+        0,
+        _TRIGGER_COMMON_ITEMS,
+        {
+            "sweep_mode": args.get("sweep_mode"),
+            "holdoff_s": args.get("holdoff_s"),
+            "coupling": args.get("coupling"),
+            "noise_reject": args.get("noise_reject"),
+        },
+    )
+    if subtree_name == "i2s" and (
+        merged.get("user_bits") is not None or merged.get("data_bits") is not None
+    ):
+        # driver.configure_trigger と同じ突き合わせ(片方だけなら現在値を読む)
+        width = merged.get("data_bits")
+        if width is None:
+            width = parse_nr3(driver.session.query(f"{prefix}:WIDTh?"))
+        user = merged.get("user_bits")
+        if user is None:
+            user = parse_nr3(driver.session.query(f"{prefix}:UWIDth?"))
+        if int(user) > int(width):
+            raise ScopeError(
+                ErrorCode.INVALID_PARAMETER,
+                f"user_bits ({int(user)}) must not exceed data_bits "
+                f"({int(width)}); pass both to change them together",
+                {"user_bits": int(user), "data_bits": int(width)},
+            )
+    if subtree_name == "video" and merged.get("line") is not None:
+        # 規格外の行番号は機器が黙って丸めるため、driver と同じく先に拒否する
+        standard = merged.get("standard")
+        if standard is None:
+            _, from_standard = driver._afg_enum(
+                "trigger_video_standards", "the video standard"
+            )
+            standard = from_standard(driver.session.query(f"{prefix}:STANdard?"))
+        standard = str(standard).strip().lower()
+        limit = _video_lines(standard)
+        if not 1 <= int(merged["line"]) <= limit:
+            raise ScopeError(
+                ErrorCode.INVALID_PARAMETER,
+                f"line must be 1-{limit} for the {standard} standard: "
+                f"{merged['line']!r}",
+                {"line": merged["line"], "standard": standard, "max": limit},
+            )
+
+
+def _validate_acquisition_values(driver: ScopeDriver, args: dict) -> None:
+    values = {
+        key: args.get(key)
+        for key in ("mode", "averages", "adc_bits", "memory_depth")
+    }
+    items = driver._acquire_items()
+    if values["adc_bits"] is not None and all(
+        key != "adc_bits" for key, _, _ in items
+    ):
+        raise ScopeError(
+            ErrorCode.UNSUPPORTED_FEATURE,
+            "this model's profile does not declare the ADC resolution setting",
+            {"dialect": "acquire_bits", "profile": driver.profile.name},
+        )
+    if values["memory_depth"] is not None and all(
+        key != "memory_depth" for key, _, _ in items
+    ):
+        raise ScopeError(
+            ErrorCode.UNSUPPORTED_FEATURE,
+            "this model's profile does not declare the memory depth setting",
+            {"dialect": "acquire_memory_depths", "profile": driver.profile.name},
+        )
+    driver._command_plan(_ACQUIRE_PREFIX, 0, items, values)
+    if values["adc_bits"] is not None:
+        effective = (
+            values["mode"] if values["mode"] is not None else driver._acquire_mode()
+        )
+        if effective != _ACQUIRE_BITS_MODE:
+            raise ScopeError(
+                ErrorCode.INVALID_PARAMETER,
+                f"adc_bits can only be set in {_ACQUIRE_BITS_MODE} mode "
+                f"(the device rejects it in {effective!r} mode); "
+                f'pass mode="{_ACQUIRE_BITS_MODE}" in the same call',
+                {"adc_bits": values["adc_bits"], "mode": effective},
+            )
+
+
+_SETUP_VALUE_VALIDATORS = {
+    "configure_channel": _validate_channel_values,
+    "configure_timebase": _validate_timebase_values,
+    "configure_trigger": _validate_trigger_values,
+    "configure_acquisition": _validate_acquisition_values,
+}
+
+
+def validate_setup_values(
+    session: CliSession, plan: list[tuple[str, dict]]
+) -> None:
+    """setup の全セクションの値検証を変更開始前に済ませる。
+
+    静的検証(validate_tool_args)では見ない範囲・enum・プロファイル依存の
+    検証を、driver 自身の検証部品で先行させる。1つでも不正なら例外になり、
+    呼び出し側(setup)は変更も退避も始めない。
+    """
+    driver = session.manager.require_scope()
+    for tool, tool_args in plan:
+        validator = _SETUP_VALUE_VALIDATORS.get(tool)
+        if validator is not None:
+            validator(driver, tool_args)
 
 
 class CliSession:
@@ -920,34 +1307,10 @@ def call_tool(session: CliSession, tool: str, args: dict | None = None) -> dict:
     """
     if args is None:
         args = {}
-    if not isinstance(args, dict):
-        raise ScopeError(
-            ErrorCode.INVALID_PARAMETER,
-            "Tool arguments must be a JSON object",
-            {"tool": tool},
-        )
-    method_name = DISPATCH.get(tool)
-    if method_name is None:
-        raise ScopeError(
-            ErrorCode.INVALID_PARAMETER,
-            f"Tool not available via CLI: {tool!r} "
-            "(unknown name, or not implemented in the CLI yet)",
-            {"tool": tool},
-        )
-    # dispatch 表に誤って承認必須クラスが混ざっても実行しないための二重防御。
-    # RESTRICTED / DANGEROUS は PR-3 の承認フラグ経由でのみ開く
-    if classify(tool) in (
-        OperationClass.RESTRICTED_WRITE,
-        OperationClass.DANGEROUS_WRITE,
-    ):
-        raise ScopeError(
-            ErrorCode.INVALID_PARAMETER,
-            f"Tool requires approval and is not available via CLI: {tool!r}",
-            {"tool": tool},
-        )
-    # 引数名と昇格を、SCPI を送る前に検証する
-    validate_tool_args(session, tool, args)
-    method = getattr(session, method_name)
+    # Tool の有無・承認クラス・引数名/必須/型/昇格を、SCPI を送る前に
+    # 検証する(muse_cli が接続前に済ませた場合も、ここで再検証する)
+    validate_static_call(tool, args)
+    method = getattr(session, DISPATCH[tool])
     try:
         return method(**args)
     except TypeError as exc:

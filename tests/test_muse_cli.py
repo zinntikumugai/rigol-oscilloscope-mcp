@@ -385,6 +385,88 @@ def test_call_configure_channel_impedance_50_rejected(
     assert after["impedance"] == before["impedance"]
 
 
+@pytest.mark.parametrize("impedance", [50, 50.0, True])
+def test_call_configure_channel_impedance_non_string_rejected(
+    manager: ConnectionManager, config: Config, impedance: object
+) -> None:
+    """文字列でない impedance は型として弾く。
+
+    数値の 50 は `_is_restricted_impedance` では false になる一方、
+    ControlService の setter が `str(v)` 変換して 50Ω 設定を送ってしまう
+    (承認なしの昇格迂回)。昇格ではなく型エラーとして拒否し、機器の
+    インピーダンスが変わっていないことも確認する。
+    """
+    code, before = call_json(manager, config, "get_channel", {"channel": "CH1"})
+    assert code == 0
+
+    code, result = call_json(
+        manager,
+        config,
+        "configure_channel",
+        {"channel": "CH1", "impedance": impedance},
+    )
+    assert code == 1
+    assert result["error"] is True
+    assert result["code"] == "INVALID_PARAMETER"
+    assert "escalated_to" not in result["detail"]
+
+    code, after = call_json(manager, config, "get_channel", {"channel": "CH1"})
+    assert code == 0
+    assert after["impedance"] == before["impedance"]
+
+
+def test_call_configure_channel_impedance_50ohm_suffix_rejected(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """ "50Ω" 表記は driver の選択肢("1M" / "50")に無いので弾かれる。
+
+    静的検証は素通しでも、driver の選択肢検証が送信前に止めること
+    (解釈が共通層と一致すること)を確認する。
+    """
+    code, before = call_json(manager, config, "get_channel", {"channel": "CH1"})
+    assert code == 0
+
+    code, result = call_json(
+        manager,
+        config,
+        "configure_channel",
+        {"channel": "CH1", "impedance": "50Ω"},
+    )
+    assert code == 1
+    assert result["code"] == "INVALID_PARAMETER"
+
+    code, after = call_json(manager, config, "get_channel", {"channel": "CH1"})
+    assert code == 0
+    assert after["impedance"] == before["impedance"]
+
+
+def test_call_missing_required_argument_rejected_before_connect(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """必須引数の欠落は、接続する前に静的検証で弾く。"""
+    code, result = call_json(
+        manager, config, "configure_channel", {"enabled": True}
+    )
+    assert code == 1
+    assert result["code"] == "INVALID_PARAMETER"
+    assert manager.status().connected is False
+
+
+def test_call_wrong_type_argument_rejected_before_connect(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """型注釈に合わない値(数値引数へ文字列)は、接続する前に弾く。"""
+    code, result = call_json(
+        manager,
+        config,
+        "configure_channel",
+        {"channel": "CH1", "scale_v_per_div": "2"},
+    )
+    assert code == 1
+    assert result["code"] == "INVALID_PARAMETER"
+    assert manager.status().connected is False
+
+
 def test_call_configure_channel_confirm_token_rejected(
     manager: ConnectionManager, config: Config
 ) -> None:
@@ -558,6 +640,82 @@ def test_setup_escalated_section_rejected_before_any_change(
     assert list(config.screenshot_dir.glob("*.stp")) == []
 
 
+def test_setup_invalid_trigger_value_rejected_before_any_change(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """後段 trigger の enum 不正で、先行 channel も含め一切変更されない。
+
+    値の検証は静的検査では見えない(driver のプロファイル enum 依存)ため、
+    接続後に全セクション分を先行させる。退避ファイルも作られない。
+    """
+    code, before = call_json(manager, config, "get_channel", {"channel": "CH1"})
+    assert code == 0
+
+    spec = {
+        "channel": {"channel": "CH1", "scale_v_per_div": 3.0},
+        "trigger": {"type": "edge", "slope": "bogus"},
+    }
+    code, result = run_cli(manager, config, "setup", "--set", json.dumps(spec))
+    assert code == 1
+    assert result["code"] == "INVALID_PARAMETER"
+
+    code, after = call_json(manager, config, "get_channel", {"channel": "CH1"})
+    assert code == 0
+    assert after["scale_v_per_div"] == before["scale_v_per_div"]
+    assert list(config.screenshot_dir.glob("*.stp")) == []
+
+
+def test_setup_invalid_channel_value_rejected_before_any_change(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """channel 内の値不正(coupling)も、同一セクションの先行項目を適用しない。"""
+    code, before_ch = call_json(manager, config, "get_channel", {"channel": "CH1"})
+    assert code == 0
+    code, before_tb = run_cli(manager, config, "call", "get_timebase")
+    assert code == 0
+
+    spec = {
+        "channel": {
+            "channel": "CH1",
+            "scale_v_per_div": 3.0,
+            "coupling": "BOGUS",
+        },
+        "timebase": {"scale_s_per_div": 0.007},
+    }
+    code, result = run_cli(manager, config, "setup", "--set", json.dumps(spec))
+    assert code == 1
+    assert result["code"] == "INVALID_PARAMETER"
+
+    code, after_ch = call_json(manager, config, "get_channel", {"channel": "CH1"})
+    assert code == 0
+    assert after_ch["scale_v_per_div"] == before_ch["scale_v_per_div"]
+    code, after_tb = run_cli(manager, config, "call", "get_timebase")
+    assert code == 0
+    assert after_tb["scale_s_per_div"] == before_tb["scale_s_per_div"]
+    assert list(config.screenshot_dir.glob("*.stp")) == []
+
+
+def test_setup_invalid_acquisition_value_rejected_before_any_change(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """最終段 acquisition の enum 不正でも、先行 timebase は変更されない。"""
+    code, before = run_cli(manager, config, "call", "get_timebase")
+    assert code == 0
+
+    spec = {
+        "timebase": {"scale_s_per_div": 0.007},
+        "acquisition": {"mode": "bogus"},
+    }
+    code, result = run_cli(manager, config, "setup", "--set", json.dumps(spec))
+    assert code == 1
+    assert result["code"] == "INVALID_PARAMETER"
+
+    code, after = run_cli(manager, config, "call", "get_timebase")
+    assert code == 0
+    assert after["scale_s_per_div"] == before["scale_s_per_div"]
+    assert list(config.screenshot_dir.glob("*.stp")) == []
+
+
 def test_setup_unknown_section_rejected(
     manager: ConnectionManager, config: Config
 ) -> None:
@@ -612,6 +770,54 @@ def test_busy_lock_returns_scope_busy(
     assert code == 1
     assert result["error"] is True
     assert result["code"] == "SCOPE_BUSY"
+    assert manager.status().connected is False
+
+
+def test_invalid_call_rejected_before_lock(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """ロック保持中でも、不正な call は SCOPE_BUSY でなく INVALID_PARAMETER。
+
+    静的検証はロック取得・接続より前に済ませるため、機器を掴んでから
+    失敗することも、BUSY に化けることもない。
+    """
+    path = lock_path(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        code, result = call_json(
+            manager,
+            config,
+            "configure_channel",
+            {"channel": "CH1", "impedance": 50},
+        )
+        assert code == 1
+        assert result["code"] == "INVALID_PARAMETER"
+
+        code, result = call_json(manager, config, "no_such_tool", {})
+        assert code == 1
+        assert result["code"] == "INVALID_PARAMETER"
+    finally:
+        os.close(fd)
+    assert manager.status().connected is False
+
+
+def test_invalid_setup_rejected_before_lock(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """ロック保持中でも、静的に不正な setup は INVALID_PARAMETER を返す。"""
+    path = lock_path(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        spec = {"channel": {"channel": "CH1", "impedance": "50"}}
+        code, result = run_cli(manager, config, "setup", "--set", json.dumps(spec))
+    finally:
+        os.close(fd)
+    assert code == 1
+    assert result["code"] == "INVALID_PARAMETER"
     assert manager.status().connected is False
 
 
