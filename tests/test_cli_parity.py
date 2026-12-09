@@ -1,8 +1,9 @@
 """MCP Tool と CLI dispatch の対応漏れ検出。
 
-規約: **READ_ONLY Tool はすべて CLI からも呼べなければならない。**
-書き込み系 Tool は段階的に対応する(PR-2 / PR-3)が、その場合も
-「READ_ONLY なのに CLI 未対応」という状態だけは CI で落とす。
+規約: **READ_ONLY と SAFE_WRITE Tool はすべて CLI からも呼べなければならない。**
+RESTRICTED / DANGEROUS Tool は PR-3(承認フラグ)までは未対応のままでよいが、
+「対応済みのつもりが漏れている」状態だけは CI で落とす。raw_scpi は
+CLI では恒久的に無効なので、未対応のままであることもここで固定する。
 """
 
 from rigol_oscilloscope_mcp.cli_dispatch import DISPATCH
@@ -26,9 +27,26 @@ def test_all_read_only_tools_are_dispatched() -> None:
     assert not missing, f"READ_ONLY tools missing from CLI dispatch: {sorted(missing)}"
 
 
-def test_pending_tools_are_writes_only() -> None:
-    """未対応として残るのは書き込み系だけ(読み取りの漏れを混ぜない)。"""
+def test_all_safe_write_tools_are_dispatched() -> None:
+    safe_write = {
+        name
+        for name, cls in TOOL_CLASSES.items()
+        if cls is OperationClass.SAFE_WRITE
+    } - ENTRY_TOOLS
+    missing = safe_write - set(DISPATCH)
+    assert not missing, (
+        f"SAFE_WRITE tools missing from CLI dispatch: {sorted(missing)}"
+    )
+
+
+def test_pending_tools_are_approval_classes_only() -> None:
+    """未対応として残るのは承認必須クラスだけ(対応漏れを混ぜない)。"""
     pending = set(TOOL_CLASSES) - set(DISPATCH) - ENTRY_TOOLS
-    assert pending, "expected some write tools to be pending in PR-1"
+    assert pending, "expected approval-class tools to be pending until PR-3"
     for name in pending:
-        assert TOOL_CLASSES[name] is not OperationClass.READ_ONLY, name
+        assert TOOL_CLASSES[name] in (
+            OperationClass.RESTRICTED_WRITE,
+            OperationClass.DANGEROUS_WRITE,
+        ), name
+    # raw_scpi は承認フラグでも開かない(CLI では恒久的に無効)
+    assert "raw_scpi" in pending
