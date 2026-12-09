@@ -6,6 +6,7 @@
 |---|---|---|
 | [Requirements.md](Requirements.md) | 要件定義書 v1.0。目的、コンセプト、対象範囲、アーキテクチャ、安全要件、動作原則、設定、配布・ホスト統合、開発フェーズと受入基準 | 規範(コア) |
 | [tools.md](tools.md) | MCP Toolカタログ。各Toolの引数・返却・操作クラス・導入フェーズ | 規範(詳細) |
+| [muse-integration.md](muse-integration.md) | Muse統合(rigol-muse CLI)。踏み台前提、CLI方式のアーキテクチャ、承認モデル、同時アクセスのルール、制限事項 | 手順 |
 | [device-profiles.md](device-profiles.md) | 機種プロファイル仕様。4層解決(verified / family / guide / generic)と、検証済みMHO98プロファイル(quirk集) | 規範(詳細) |
 | [compatibility.md](compatibility.md) | 機種対応表。RIGOL各シリーズの実装状態×機器側操作性(ガイドURL付き) | 記録 |
 | [profile-authoring.md](profile-authoring.md) | プロファイル作成と動作確認のガイドライン(ガイド解読→YAML→テスト→実機プローブ→昇格) | 手順 |

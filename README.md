@@ -236,6 +236,7 @@ RIGOL_TEST_ADDRESS=<あなたのオシロのIP> RIGOL_TEST_ALLOW_WRITE=1 uv run 
 
 - [docs/Requirements.md](docs/Requirements.md) — 要件定義書(規範)
 - [docs/tools.md](docs/tools.md) — MCP Toolカタログ
+- [docs/muse-integration.md](docs/muse-integration.md) — Muse統合(rigol-muse CLI。要・踏み台環境)
 - [docs/device-profiles.md](docs/device-profiles.md) — 機種プロファイル仕様
 - [docs/verification/](docs/verification/) — 実機検証の記録
 - [docs/roadmap.md](docs/roadmap.md) — 今後の対応予定
