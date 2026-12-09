@@ -28,14 +28,15 @@ from pathlib import Path
 SEMVER = r"\d+\.\d+\.\d+"
 SEMVER_RE = re.compile(rf"^{SEMVER}$")
 # 版数の直後に版数を延長する文字(数字、ピリオド、プレリリース/ビルドの
-# サフィックスを開始・継続する - + 英数字)が続く場合は一致させない境界。
-# @v1.2.3.5 のような長い版数や @v1.2.3-rc1 / @v1.2.3+build のような
-# サフィックス付き参照を現在版 1.2.3 と部分一致させて書き換えてしまう
-# (存在しないタグ参照に化ける)のを防ぐ。検出側は各 LOOSE パターンで
-# サフィックス込みの値を広く拾い、想定外として fail-closed にする。
-SEMVER_END = r"(?![\d.+\-A-Za-z])"
+# サフィックスを開始・継続する - + _ 英数字)が続く場合は一致させない境界。
+# @v1.2.3.5 のような長い版数や @v1.2.3-rc1 / @v1.2.3+build /
+# @v1.2.3_beta のようなサフィックス付き参照を現在版 1.2.3 と部分一致
+# させて書き換えてしまう(存在しないタグ参照に化ける)のを防ぐ。
+# 検出側は各 LOOSE パターンでサフィックス込みの値を広く拾い、想定外
+# として fail-closed にする。
+SEMVER_END = r"(?![\d.+\-A-Za-z_])"
 AT_REF_RE = re.compile(rf"@v({SEMVER}){SEMVER_END}")
-AT_REF_LOOSE_RE = re.compile(r"@v(\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?)")
+AT_REF_LOOSE_RE = re.compile(r"@v(\d+(?:\.\d+)+(?:[-+_][0-9A-Za-z._-]+)?)")
 JSON_VERSION_RE = re.compile(rf'"version"\s*:\s*"({SEMVER}){SEMVER_END}"')
 JSON_VERSION_LOOSE_RE = re.compile(r'"version"\s*:\s*"([^"]*)"')
 TOML_VERSION_RE = re.compile(rf'(?m)^version\s*=\s*"({SEMVER}){SEMVER_END}"$')

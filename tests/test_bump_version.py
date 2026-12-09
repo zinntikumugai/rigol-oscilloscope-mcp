@@ -339,3 +339,48 @@ def test_suffixed_pyproject_version_is_invalid(dummy_repo: Path):
     with pytest.raises(bump_version.BumpError):
         bump_version.bump(dummy_repo, NEW)
     assert bump_version.check(dummy_repo)
+
+
+def test_bump_fails_closed_on_underscore_ref(dummy_repo: Path):
+    # アンダースコア接尾辞付き @v1.2.3_beta は現在版として扱わず、
+    # @v1.3.0_beta のような存在しないタグ参照に書き換えず想定外として
+    # 検出すること(境界に _ を含めないと前方一致で書き換わってしまう)
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "uvx --from git+https://example.invalid/repo@v1.2.3_beta\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(bump_version.BumpError):
+        bump_version.bump(dummy_repo, NEW)
+    assert bump_version.current_version(dummy_repo) == OLD
+    assert "@v1.2.3_beta" in (dummy_repo / "README.md").read_text(encoding="utf-8")
+
+
+def test_check_detects_underscore_ref(dummy_repo: Path):
+    # --check 側もアンダースコア接尾辞付き参照を現在版と一致扱いしないこと
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("@v1.2.3", "@v1.2.3_beta", 1),
+        encoding="utf-8",
+    )
+
+    problems = bump_version.check(dummy_repo)
+    assert any("README.md" in p for p in problems)
+
+
+def test_bump_fails_closed_on_underscore_version_field(dummy_repo: Path):
+    # version フィールドの値が 1.2.3_beta の場合も、境界で前方一致させず
+    # fail-closed にエラーにすること
+    path = dummy_repo / ".codex-plugin/plugin.json"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            '"version": "1.2.3"', '"version": "1.2.3_beta"'
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(bump_version.BumpError):
+        bump_version.bump(dummy_repo, NEW)
+    assert bump_version.current_version(dummy_repo) == OLD
