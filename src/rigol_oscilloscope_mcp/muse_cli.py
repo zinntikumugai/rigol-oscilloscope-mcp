@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import os
 import signal
 import sys
@@ -206,6 +207,16 @@ def execute(
             resolved_manager.disconnect()
 
     try:
+        # --timeout-s は有限の正数でなければならない。検証をここで行い、
+        # 不正値を _run_with_timeout の SIGALRM 設定や素通り実行に委ねない
+        # (nan / inf は setitimer で汎用例外になり、0 以下は無制限実行に
+        # なってしまうため、どちらも INVALID_PARAMETER として弾く)
+        if not math.isfinite(args.timeout_s) or args.timeout_s <= 0:
+            raise ScopeError(
+                ErrorCode.INVALID_PARAMETER,
+                f"--timeout-s must be a finite positive number: {args.timeout_s!r}",
+                {"timeout_s": repr(args.timeout_s)},
+            )
         # 設定解決・マネージャ構築もエラーハンドリングの内側に置く。
         # 環境変数の不正値などで ScopeError がここから漏れると、機械可読
         # JSON でなく traceback が出てしまうため

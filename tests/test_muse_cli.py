@@ -206,6 +206,22 @@ def test_help_is_not_an_error_and_stdout_stays_json(capsys) -> None:
     assert "usage" in captured.err.lower()
 
 
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "0", "-1"])
+def test_timeout_s_must_be_finite_positive(
+    manager: ConnectionManager, config: Config, value: str
+) -> None:
+    """--timeout-s の非有限・非正の値は INTERNAL_ERROR でなく INVALID_PARAMETER。"""
+    code, result = execute(
+        ["--timeout-s", value, "--address", ADDRESS, "call", "scope_identify"],
+        config=config,
+        manager=manager,
+    )
+    assert code == 1
+    assert result["error"] is True
+    assert result["code"] == "INVALID_PARAMETER"
+    assert manager.status().connected is False
+
+
 def test_invalid_env_config_returns_json_error(monkeypatch) -> None:
     """環境変数の設定値が不正でも traceback でなく機械可読エラーを返す。"""
     monkeypatch.setenv("RIGOL_MCP_TIMEOUT_S", "not-a-number")
