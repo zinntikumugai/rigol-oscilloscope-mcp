@@ -102,7 +102,7 @@ uv run rigol-muse --help   # 起動確認（ヘルプ本文は stderr、stdout �
 | `restore-point [--path ...]` | 現在の設定を設定ファイルとして踏み台に保存（復元は `call restore_setup`） |
 | `call <tool名> --args <JSON\|->` | 汎用 dispatch。複合コマンドに無い Tool（デコード、Bode、LA、録画 等）もここから到達できる |
 
-全体タイムアウトは既定 120 秒（`--timeout-s`）。`RIGOL_MCP_FAKE=1` を付けると実機の代わりに内蔵 FakeScope へ接続し、呼び出し形式の確認だけを実機なしで行える（この場合も `--address` は必要）。
+全体タイムアウトは既定 120 秒（`--timeout-s`）。`RIGOL_MCP_FAKE=1` を付けると実機の代わりに内蔵 FakeScope へ接続し、呼び出し形式の確認だけを実機なしで行える（この場合も接続先アドレスの解決自体は必要だが、`--address` フラグでなく環境変数 `RIGOL_MCP_ADDRESS` や設定ファイル（TOML）の `address` で与えてもよい）。
 
 コマンドの選び方・報告の作法はスキル原稿（`skills/muse-operation/SKILL.md`）に寄せ、本書には複製しない。
 
@@ -151,7 +151,7 @@ uv run rigol-muse --help   # 起動確認（ヘルプ本文は stderr、stdout �
 | 症状 | 見立てと対応 |
 |---|---|
 | 終了コード 2 / `APPROVAL_REQUIRED` | 承認不足。何も送信されていない。§6 の承認フローで再実行する |
-| `SCOPE_BUSY` | 別の CLI 実行が機器を使用中。少し待って再実行する |
+| `SCOPE_BUSY` | 同じ踏み台で別の CLI 実行が走っている（既定のロックはホスト全体で1つのため、別の機器を操作している実行でも起こり得る）。少し待って再実行する |
 | `DEVICE_NOT_FOUND` | 踏み台から機器へ接続できない。アドレス、機器の電源、LAN、SCPI ポート（既定 5555）を確認する |
 | `TIMEOUT`（全体） | 実行が `--timeout-s` を超過。disconnect は試行される。機器の状態は `inspect` で再確認してから次を決める |
 | `INVALID_PARAMETER` / "command line parse failed" | 引数不正、またはグローバルオプションをサブコマンドの後ろに置いている（§5）。値の検証エラーは接続前に返る |

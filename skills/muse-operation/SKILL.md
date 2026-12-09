@@ -14,7 +14,7 @@ Muse（ホステッド環境）は機器と同一 LAN にいないため、stdio
 - 1 実行 = 1 セッション。CLI が「接続 → 操作 → 切断」までを行い、結果は **stdout に JSON 1 つだけ**で返る。ログとヘルプ本文は stderr 側
 - 接続先アドレスは会話でユーザーが指示するのが基本。アドレスをコード・文書・コミットに残さない（例示が必要なら `192.0.2.x` を使う）
 - 引数の JSON はファイルや stdin で渡す（`--args -` / `--set -` / `--modulation -`）。シェル文字列へ埋め込まない
-- **グローバルオプション（`--address` / `--port` / `--allow-restricted` / `--allow-dangerous` / `--timeout-s`）はサブコマンドより前に置く**。後ろに置くと parse エラーになる
+- **グローバルオプション（`--address` / `--transport` / `--port` / `--allow-restricted` / `--allow-dangerous` / `--timeout-s`）はサブコマンドより前に置く**。後ろに置くと parse エラーになる
 
 ```bash
 # 踏み台ホスト上での実行形（clone から）
@@ -71,7 +71,7 @@ uv run --directory <repo> rigol-muse --address <address> inspect
 | code | 意味と対応 |
 |---|---|
 | `APPROVAL_REQUIRED` | 承認不足（終了コード 2）。何も送信されていない。上記の承認フローへ |
-| `SCOPE_BUSY` | 別の `rigol-muse` 実行が機器を使っている。少し待って再実行する（MCP サーバー側の使用中とは限らない点に注意） |
+| `SCOPE_BUSY` | 同じ踏み台ホストで別の `rigol-muse` 実行が走っている。既定のロックはホスト全体で1つの固定ファイルのため、この機器ではなく別のオシロスコープを操作している実行でも起こり得る。少し待って再実行する（MCP サーバー側の使用中とは限らない点に注意） |
 | `DEVICE_NOT_FOUND` | 接続できない。アドレス・機器の電源・LAN を確認するよう伝える |
 | `TIMEOUT` | 全体タイムアウト（既定 120 秒、`--timeout-s` で変更可）。機器の状態は `inspect` で再確認してから次を決める |
 | `INVALID_PARAMETER` | 引数や値が不正。`message` / `detail` を見て入力を直す。コマンドラインの parse エラー（オプションの位置違い等）もこのコードで返る |
