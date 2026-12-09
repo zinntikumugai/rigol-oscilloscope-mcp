@@ -96,10 +96,10 @@ def test_call_unknown_tool(manager: ConnectionManager, config: Config) -> None:
     assert result["code"] == "INVALID_PARAMETER"
 
 
-def test_call_restricted_tool_not_yet_available(
+def test_call_restricted_tool_requires_approval(
     manager: ConnectionManager, config: Config
 ) -> None:
-    """RESTRICTED / DANGEROUS Tool は PR-3 の承認フローまでは明示的に拒否する。"""
+    """RESTRICTED Tool は承認フラグなしでは終了コード 2 で拒否する。"""
     code, result = run_cli(
         manager,
         config,
@@ -108,15 +108,49 @@ def test_call_restricted_tool_not_yet_available(
         "--args",
         '{"path": "scope_setup.stp"}',
     )
-    assert code == 1
+    assert code == 2
     assert result["error"] is True
-    assert result["code"] == "INVALID_PARAMETER"
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert result["detail"]["required_flag"] == "--allow-restricted"
+    assert result["detail"]["scpi_sent"] is False
+    assert manager.status().connected is False
 
 
 def test_call_bad_json_args(manager: ConnectionManager, config: Config) -> None:
     code, result = run_cli(manager, config, "call", "get_state", "--args", "{oops")
     assert code == 1
     assert result["code"] == "INVALID_PARAMETER"
+
+
+def test_call_dangerous_tool_bad_json_still_approval_required(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """DANGEROUS 固定 Tool は --args の JSON が壊れていても承認不足が先。
+
+    enable_afg は引数に依存せず DANGEROUS 固定クラスなので、Tool 名
+    だけで承認判定できる。JSON パースエラー(INVALID_PARAMETER)では
+    なく APPROVAL_REQUIRED(終了コード 2)を返し、接続もしない。
+    """
+    code, result = run_cli(manager, config, "call", "enable_afg", "--args", "{oops")
+    assert code == 2
+    assert result["error"] is True
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert result["detail"]["required_flag"] == "--allow-dangerous"
+    assert result["detail"]["scpi_sent"] is False
+    assert manager.status().connected is False
+
+
+def test_call_restricted_tool_bad_json_still_approval_required(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """RESTRICTED 固定 Tool でも、壊れた JSON より承認不足が先に返る。"""
+    code, result = run_cli(manager, config, "call", "restore_setup", "--args", "{oops")
+    assert code == 2
+    assert result["error"] is True
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert result["detail"]["required_flag"] == "--allow-restricted"
+    assert result["detail"]["scpi_sent"] is False
+    assert manager.status().connected is False
 
 
 @pytest.mark.parametrize("raw", ["[]", "null", "false", "0", '"text"', "[1]"])
@@ -361,9 +395,10 @@ def test_call_configure_channel_impedance_1m_is_safe_write(
 def test_call_configure_channel_impedance_50_rejected(
     manager: ConnectionManager, config: Config, impedance: str
 ) -> None:
-    """impedance="50" は RESTRICTED_WRITE へ昇格するので、SCPI を送らずに弾く。
+    """impedance="50" は RESTRICTED_WRITE へ昇格するので承認が要る。
 
-    表記ゆれ(前後空白)も ControlService と同じ判定で昇格として扱う。
+    承認フラグなしでは SCPI を送らず、終了コード 2 で弾く。表記ゆれ
+    (前後空白)も ControlService と同じ判定で昇格として扱う。
     拒否の前後で機器のインピーダンスが変わっていないことも確認する。
     """
     code, before = call_json(manager, config, "get_channel", {"channel": "CH1"})
@@ -375,10 +410,11 @@ def test_call_configure_channel_impedance_50_rejected(
         "configure_channel",
         {"channel": "CH1", "impedance": impedance},
     )
-    assert code == 1
+    assert code == 2
     assert result["error"] is True
-    assert result["code"] == "INVALID_PARAMETER"
+    assert result["code"] == "APPROVAL_REQUIRED"
     assert result["detail"]["escalated_to"] == "RESTRICTED_WRITE"
+    assert result["detail"]["scpi_sent"] is False
 
     code, after = call_json(manager, config, "get_channel", {"channel": "CH1"})
     assert code == 0
@@ -556,17 +592,40 @@ def test_recording_sequence(manager: ConnectionManager, config: Config) -> None:
         "set_device_clock",
         "enable_afg",
         "run_bode_plot",
-        "raw_scpi",
     ],
 )
-def test_call_approval_tools_rejected(
+def test_call_approval_tools_require_approval(
     manager: ConnectionManager, config: Config, tool: str
 ) -> None:
-    """RESTRICTED / DANGEROUS は未対応として弾く(raw_scpi は恒久的に無効)。"""
+    """RESTRICTED / DANGEROUS は承認フラグなしでは終了コード 2 で弾く。
+
+    承認判定は引数検証より先(引数が空でも承認不足が返る)で、接続もしない。
+    """
     code, result = call_json(manager, config, tool, {})
+    assert code == 2
+    assert result["error"] is True
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert result["detail"]["scpi_sent"] is False
+    assert manager.status().connected is False
+
+
+def test_call_raw_scpi_permanently_disabled(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """raw_scpi は承認フラグでも開かない(CLI では恒久的に無効)。"""
+    code, result = run_cli(
+        manager,
+        config,
+        "--allow-dangerous",
+        "call",
+        "raw_scpi",
+        "--args",
+        '{"command": "*IDN?"}',
+    )
     assert code == 1
     assert result["error"] is True
     assert result["code"] == "INVALID_PARAMETER"
+    assert result["detail"]["permanently_disabled"] is True
     assert manager.status().connected is False
 
 
@@ -631,8 +690,9 @@ def test_setup_escalated_section_rejected_before_any_change(
         "timebase": {"scale_s_per_div": 0.007},
     }
     code, result = run_cli(manager, config, "setup", "--set", json.dumps(spec))
-    assert code == 1
-    assert result["code"] == "INVALID_PARAMETER"
+    assert code == 2
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert result["detail"]["scpi_sent"] is False
 
     code, after = run_cli(manager, config, "call", "get_timebase")
     assert code == 0
@@ -854,8 +914,9 @@ def test_invalid_setup_rejected_before_lock(
         code, result = run_cli(manager, config, "setup", "--set", json.dumps(spec))
     finally:
         os.close(fd)
-    assert code == 1
-    assert result["code"] == "INVALID_PARAMETER"
+    # 承認判定も静的検証の一部なので、BUSY でなく承認不足が返る
+    assert code == 2
+    assert result["code"] == "APPROVAL_REQUIRED"
     assert manager.status().connected is False
 
 
@@ -867,3 +928,409 @@ def test_lock_is_released_between_runs(
         code, result = run_cli(manager, config, "call", "scope_identify")
         assert code == 0
         assert result["connected"] is True
+
+
+# --------------------------------------------------------------------------
+# 承認フラグ(PR-3): RESTRICTED / DANGEROUS と複合コマンド afg
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def scope_manager(config: Config) -> tuple[ConnectionManager, FakeScope]:
+    """FakeScope 本体も見える manager(SCPI 送信の有無を数えるため)。"""
+    scope = FakeScope()
+
+    def factory(transport: str, address: str, port: int, timeout_s: float) -> FakeTransport:
+        return FakeTransport(scope)
+
+    return ConnectionManager(config, transport_factory=factory), scope
+
+
+def test_approval_denied_sends_no_scpi(
+    scope_manager: tuple[ConnectionManager, FakeScope], config: Config
+) -> None:
+    """承認フラグなしの autoset は、接続すらせず SCPI を1バイトも送らない。"""
+    manager, scope = scope_manager
+    code, result = run_cli(manager, config, "call", "autoset")
+    assert code == 2
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert result["detail"]["scpi_sent"] is False
+    assert scope.command_log == []
+    assert manager.status().connected is False
+
+
+def test_call_autoset_with_allow_restricted(
+    scope_manager: tuple[ConnectionManager, FakeScope], config: Config
+) -> None:
+    manager, scope = scope_manager
+    code, result = run_cli(manager, config, "--allow-restricted", "call", "autoset")
+    assert code == 0, result
+    assert result["result"] == "ok"
+    assert any("AUTOSET" in command.upper() for command in scope.command_log)
+
+
+def test_call_enable_afg_flag_matrix(
+    scope_manager: tuple[ConnectionManager, FakeScope], config: Config
+) -> None:
+    """DANGEROUS は --allow-dangerous でのみ開く(restricted では代用できない)。"""
+    manager, scope = scope_manager
+
+    code, result = run_cli(manager, config, "call", "enable_afg")
+    assert code == 2
+    assert result["detail"]["required_flag"] == "--allow-dangerous"
+    assert scope.command_log == []
+
+    code, result = run_cli(
+        manager, config, "--allow-restricted", "call", "enable_afg"
+    )
+    assert code == 2
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert scope.command_log == []
+
+    code, result = run_cli(
+        manager, config, "--allow-dangerous", "call", "enable_afg"
+    )
+    assert code == 0, result
+    assert result["state"]["output"] is True
+
+
+def test_call_run_bode_plot_with_allow_dangerous(
+    manager: ConnectionManager, config: Config
+) -> None:
+    code, result = run_cli(
+        manager, config, "--allow-dangerous", "call", "run_bode_plot"
+    )
+    assert code == 0, result
+    assert result["result"] == "ok"
+
+    code, result = run_cli(manager, config, "call", "stop_bode_plot")
+    assert code == 0, result
+
+
+def test_call_set_device_clock_with_allow_restricted(
+    manager: ConnectionManager, config: Config
+) -> None:
+    code, result = run_cli(
+        manager,
+        config,
+        "--allow-restricted",
+        "call",
+        "set_device_clock",
+        "--args",
+        '{"time": "2026-01-31T12:00:00"}',
+    )
+    assert code == 0, result
+    assert result["applied"] == "2026-01-31T12:00:00"
+
+
+def test_restore_setup_roundtrip_with_approval(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """退避 → 復元。復元は承認なしでは拒否され、フラグがあれば実行される。"""
+    code, saved = run_cli(manager, config, "restore-point")
+    assert code == 0
+    path = saved["restore_point"]["saved_path"]
+
+    code, result = call_json(manager, config, "restore_setup", {"path": path})
+    assert code == 2
+    assert result["code"] == "APPROVAL_REQUIRED"
+
+    code, result = run_cli(
+        manager,
+        config,
+        "--allow-restricted",
+        "call",
+        "restore_setup",
+        "--args",
+        json.dumps({"path": path}),
+    )
+    assert code == 0, result
+    assert result["result"] == "ok"
+
+
+def test_call_configure_channel_impedance_50_with_allow_restricted(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """昇格する呼び方も、--allow-restricted があれば実行できる。"""
+    code, result = run_cli(
+        manager,
+        config,
+        "--allow-restricted",
+        "call",
+        "configure_channel",
+        "--args",
+        '{"channel": "CH1", "impedance": "50"}',
+    )
+    assert code == 0, result
+    assert result["applied"]["impedance"] == "50"
+
+    code, after = call_json(manager, config, "get_channel", {"channel": "CH1"})
+    assert code == 0
+    assert after["impedance"] == "50"
+
+
+def test_setup_escalated_section_with_allow_restricted(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """setup に昇格セクションが混ざる場合、フラグがあれば全体が適用される。"""
+    spec = {
+        "channel": {"channel": "CH1", "impedance": "50"},
+        "timebase": {"scale_s_per_div": 0.007},
+    }
+    code, result = run_cli(
+        manager,
+        config,
+        "--allow-restricted",
+        "setup",
+        "--set",
+        json.dumps(spec),
+    )
+    assert code == 0, result
+    assert result["after"]["channels"]["CH1"]["impedance"] == "50"
+    assert Path(result["restore_point"]["saved_path"]).is_file()
+
+
+def test_setup_escalated_section_bad_args_still_approval_required(
+    scope_manager: tuple[ConnectionManager, FakeScope], config: Config
+) -> None:
+    """昇格セクションに不正引数があっても、未承認なら承認不足が先に返る。
+
+    承認判定は引数検証より先(未承認の呼び出しに検証の詳細を返さない)。
+    引数エラーの詳細ではなく APPROVAL_REQUIRED(終了コード 2)になり、
+    SCPI は1バイトも送らない。
+    """
+    manager, scope = scope_manager
+    spec = {"channel": {"channel": "CH1", "impedance": "50", "unexpected": 1}}
+    code, result = run_cli(manager, config, "setup", "--set", json.dumps(spec))
+    assert code == 2
+    assert result["error"] is True
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert result["detail"]["escalated_to"] == "RESTRICTED_WRITE"
+    assert result["detail"]["scpi_sent"] is False
+    assert scope.command_log == []
+    assert manager.status().connected is False
+
+
+def test_setup_escalated_section_bad_args_with_flag_is_invalid_parameter(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """フラグがあれば承認は通過し、今度は引数検証が不正を弾く。"""
+    spec = {"channel": {"channel": "CH1", "impedance": "50", "unexpected": 1}}
+    code, result = run_cli(
+        manager,
+        config,
+        "--allow-restricted",
+        "setup",
+        "--set",
+        json.dumps(spec),
+    )
+    assert code == 1
+    assert result["code"] == "INVALID_PARAMETER"
+    assert result["detail"]["unknown"] == ["unexpected"]
+    assert manager.status().connected is False
+
+
+def test_validate_tool_args_checks_approval_before_argument_errors() -> None:
+    """validate_tool_args 自体が「承認判定は引数検証より先」を満たす。
+
+    昇格する引数(impedance="50")と不正引数(unknown)を同時に渡しても、
+    未承認なら APPROVAL_REQUIRED が先に返る。呼び出し側(setup の
+    _parse_setup_plan)の前段チェックに頼らず、関数レベルの不変条件と
+    して固定する。
+    """
+    from rigol_oscilloscope_mcp.cli_dispatch import (
+        APPROVAL_REQUIRED,
+        validate_tool_args,
+    )
+    from rigol_oscilloscope_mcp.errors import ScopeError
+
+    with pytest.raises(ScopeError) as excinfo:
+        validate_tool_args(
+            None,
+            "configure_channel",
+            {"channel": "CH1", "impedance": "50", "unexpected": 1},
+        )
+    assert excinfo.value.code == APPROVAL_REQUIRED
+
+
+def test_afg_configure_only(manager: ConnectionManager, config: Config) -> None:
+    code, result = run_cli(
+        manager,
+        config,
+        "afg",
+        "--waveform",
+        "sine",
+        "--frequency-hz",
+        "2000",
+    )
+    assert code == 0, result
+    assert result["state"]["frequency_hz"] == 2000.0
+    assert result["state"]["output"] is False
+    assert "output" not in result  # 出力操作はしていない
+
+
+def test_afg_output_on_requires_dangerous(
+    scope_manager: tuple[ConnectionManager, FakeScope], config: Config
+) -> None:
+    """afg の出力 ON は接続前に承認判定され、フラグなしでは何も送らない。"""
+    manager, scope = scope_manager
+    code, result = run_cli(manager, config, "afg", "--output", "on")
+    assert code == 2
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert result["detail"]["scpi_sent"] is False
+    assert scope.command_log == []
+
+
+def test_afg_output_on_off_cycle(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """出力 ON は承認つき、OFF は安全方向なので承認なしで実行できる。"""
+    code, result = run_cli(
+        manager, config, "--allow-dangerous", "afg", "--output", "on"
+    )
+    assert code == 0, result
+    assert result["state"]["output"] is True
+
+    code, result = run_cli(manager, config, "afg", "--output", "off")
+    assert code == 0, result
+    assert result["state"]["output"] is False
+
+
+def test_afg_arb_file(manager: ConnectionManager, config: Config) -> None:
+    """afg 複合コマンドから ARB ファイルも選択できる。"""
+    code, result = run_cli(manager, config, "afg", "--arb-file", "D:/test.csv")
+    assert code == 0, result
+    assert result["configure"]["requested"] == {"arb_file": "D:/test.csv"}
+    assert result["configure"]["applied"]["arb_file"] == "D:/test.csv"
+    assert result["state"]["output"] is False
+
+
+def test_afg_modulation(manager: ConnectionManager, config: Config) -> None:
+    """afg 複合コマンドから変調(AM/FM/PM)も設定できる。
+
+    変調は出力状態に触れないため、承認フラグなし(SAFE_WRITE のまま)で
+    実行でき、出力も ON にならない。
+    """
+    modulation = {"enabled": True, "type": "am", "am_depth_percent": 50.0}
+    code, result = run_cli(
+        manager, config, "afg", "--modulation", json.dumps(modulation)
+    )
+    assert code == 0, result
+    assert result["configure"]["requested"] == {"modulation": modulation}
+    state_modulation = result["state"]["modulation"]
+    assert state_modulation["enabled"] is True
+    assert state_modulation["type"] == "am"
+    assert state_modulation["am_depth_percent"] == 50.0
+    assert result["state"]["output"] is False
+    assert "output" not in result  # 出力操作はしていない
+
+
+def test_afg_modulation_bad_json_rejected_before_connect(
+    scope_manager: tuple[ConnectionManager, FakeScope], config: Config
+) -> None:
+    """--modulation の JSON 不正は接続前に INVALID_PARAMETER で弾く。"""
+    manager, scope = scope_manager
+    for raw in ("{oops", "[1]"):
+        code, result = run_cli(manager, config, "afg", "--modulation", raw)
+        assert code == 1
+        assert result["code"] == "INVALID_PARAMETER"
+    assert scope.command_log == []
+    assert manager.status().connected is False
+
+
+def test_afg_output_on_unapproved_bad_modulation_is_approval_required(
+    scope_manager: tuple[ConnectionManager, FakeScope], config: Config
+) -> None:
+    """出力 ON の承認判定は --modulation のパースより先に立つ。
+
+    未承認 + 不正な modulation JSON でも、引数エラーの詳細ではなく
+    APPROVAL_REQUIRED(終了コード 2)が返り、SCPI は送らない。
+    """
+    manager, scope = scope_manager
+    code, result = run_cli(
+        manager, config, "afg", "--output", "on", "--modulation", "{oops"
+    )
+    assert code == 2
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert result["detail"]["scpi_sent"] is False
+    assert scope.command_log == []
+    assert manager.status().connected is False
+
+
+def test_afg_output_on_unapproved_does_not_consume_stdin(
+    scope_manager: tuple[ConnectionManager, FakeScope],
+    config: Config,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """未承認の afg --output on は --modulation - の stdin を読まない。"""
+    import io
+
+    manager, scope = scope_manager
+    stdin = io.StringIO('{"enabled": true}')
+    monkeypatch.setattr("sys.stdin", stdin)
+    code, result = run_cli(
+        manager, config, "afg", "--output", "on", "--modulation", "-"
+    )
+    assert code == 2
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert stdin.tell() == 0
+    assert scope.command_log == []
+    assert manager.status().connected is False
+
+
+def test_afg_waveform_help_has_no_pulse() -> None:
+    """--waveform のヘルプは、profile が拒否する pulse を案内しない。"""
+    import argparse
+
+    from rigol_oscilloscope_mcp.muse_cli import _build_parser
+
+    parser = _build_parser()
+    subparsers = next(
+        action
+        for action in parser._actions
+        if isinstance(action, argparse._SubParsersAction)
+    )
+    help_text = subparsers.choices["afg"].format_help()
+    assert "pulse" not in help_text
+
+
+def test_audit_log_records_via_and_approval(tmp_path: Path) -> None:
+    """承認を経た実行は監査に via: muse-cli とフラグ使用の事実が残る。"""
+    root = tmp_path.resolve()
+    audit_path = root / "audit.jsonl"
+    audit_config = Config(
+        screenshot_dir=root, allowed_dirs=(root,), audit_log=audit_path
+    )
+    scope = FakeScope()
+
+    def factory(transport: str, address: str, port: int, timeout_s: float) -> FakeTransport:
+        return FakeTransport(scope)
+
+    manager = ConnectionManager(audit_config, transport_factory=factory)
+
+    code, result = run_cli(
+        manager, audit_config, "--allow-dangerous", "call", "enable_afg"
+    )
+    assert code == 0, result
+    code, result = run_cli(manager, audit_config, "call", "configure_beeper",
+                           "--args", '{"enabled": true}')
+    assert code == 0, result
+
+    entries = [
+        json.loads(line) for line in audit_path.read_text().splitlines() if line
+    ]
+    afg_entries = [e for e in entries if e.get("tool") == "enable_afg"]
+    assert afg_entries, entries
+    assert afg_entries[-1]["detail"]["via"] == "muse-cli"
+    assert afg_entries[-1]["detail"]["allow_dangerous"] is True
+
+    confirm_events = [e for e in entries if e.get("event") in ("issued", "consumed")]
+    assert confirm_events, entries
+    assert all(
+        e["detail"]["via"] == "muse-cli" for e in confirm_events
+    )
+
+    beeper_entries = [e for e in entries if e.get("tool") == "configure_beeper"]
+    assert beeper_entries, entries
+    assert beeper_entries[-1]["detail"]["via"] == "muse-cli"
+    assert "allow_dangerous" not in beeper_entries[-1]["detail"]
