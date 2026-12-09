@@ -1099,6 +1099,29 @@ def test_setup_escalated_section_bad_args_with_flag_is_invalid_parameter(
     assert manager.status().connected is False
 
 
+def test_validate_tool_args_checks_approval_before_argument_errors() -> None:
+    """validate_tool_args 自体が「承認判定は引数検証より先」を満たす。
+
+    昇格する引数(impedance="50")と不正引数(unknown)を同時に渡しても、
+    未承認なら APPROVAL_REQUIRED が先に返る。呼び出し側(setup の
+    _parse_setup_plan)の前段チェックに頼らず、関数レベルの不変条件と
+    して固定する。
+    """
+    from rigol_oscilloscope_mcp.cli_dispatch import (
+        APPROVAL_REQUIRED,
+        validate_tool_args,
+    )
+    from rigol_oscilloscope_mcp.errors import ScopeError
+
+    with pytest.raises(ScopeError) as excinfo:
+        validate_tool_args(
+            None,
+            "configure_channel",
+            {"channel": "CH1", "impedance": "50", "unexpected": 1},
+        )
+    assert excinfo.value.code == APPROVAL_REQUIRED
+
+
 def test_afg_configure_only(manager: ConnectionManager, config: Config) -> None:
     code, result = run_cli(
         manager,
@@ -1180,6 +1203,46 @@ def test_afg_modulation_bad_json_rejected_before_connect(
         code, result = run_cli(manager, config, "afg", "--modulation", raw)
         assert code == 1
         assert result["code"] == "INVALID_PARAMETER"
+    assert scope.command_log == []
+    assert manager.status().connected is False
+
+
+def test_afg_output_on_unapproved_bad_modulation_is_approval_required(
+    scope_manager: tuple[ConnectionManager, FakeScope], config: Config
+) -> None:
+    """出力 ON の承認判定は --modulation のパースより先に立つ。
+
+    未承認 + 不正な modulation JSON でも、引数エラーの詳細ではなく
+    APPROVAL_REQUIRED(終了コード 2)が返り、SCPI は送らない。
+    """
+    manager, scope = scope_manager
+    code, result = run_cli(
+        manager, config, "afg", "--output", "on", "--modulation", "{oops"
+    )
+    assert code == 2
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert result["detail"]["scpi_sent"] is False
+    assert scope.command_log == []
+    assert manager.status().connected is False
+
+
+def test_afg_output_on_unapproved_does_not_consume_stdin(
+    scope_manager: tuple[ConnectionManager, FakeScope],
+    config: Config,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """未承認の afg --output on は --modulation - の stdin を読まない。"""
+    import io
+
+    manager, scope = scope_manager
+    stdin = io.StringIO('{"enabled": true}')
+    monkeypatch.setattr("sys.stdin", stdin)
+    code, result = run_cli(
+        manager, config, "afg", "--output", "on", "--modulation", "-"
+    )
+    assert code == 2
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert stdin.tell() == 0
     assert scope.command_log == []
     assert manager.status().connected is False
 

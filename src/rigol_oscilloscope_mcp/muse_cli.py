@@ -476,7 +476,7 @@ def _prevalidate(args: argparse.Namespace, session: CliSession) -> None:
     - call: --args の JSON 読みと静的検証(Tool の有無・承認クラス・
       引数名/必須/型/昇格)
     - setup: --set の読みとセクション単位の静的検証
-    - afg: 設定項目の静的検証と、出力 ON の承認判定
+    - afg: 出力 ON の承認判定(引数処理より先)と、設定項目の静的検証
 
     不正な呼び出しが、機器を掴んでから失敗したり、他実行中だと
     INVALID_PARAMETER でなく SCOPE_BUSY に化けたりしないようにする。
@@ -491,18 +491,23 @@ def _prevalidate(args: argparse.Namespace, session: CliSession) -> None:
     elif args.command == "setup":
         args.setup_plan = _parse_setup_plan(session, args)
     elif args.command == "afg":
-        # 設定項目の静的検証と、出力 ON の承認判定を接続前に済ませる
-        # (承認が無いのに接続してから enable_afg で失敗する、という
-        # 中途半端な実行にしない)
-        configure = _afg_configure_args(args)
-        if len(configure) > 1:
-            validate_tool_args(session, "configure_afg", configure)
+        # 出力 ON の承認判定は、設定項目の引数処理(--modulation の
+        # パースは stdin 読み取りを含む)より先に行う。未承認の実行が
+        # 引数エラーの詳細を受け取ったり stdin を消費したりしない
+        # ようにする(承認判定は引数処理より先、の原則を afg 経路でも
+        # 満たす)
         if args.output == "on":
             check_approval(
                 "enable_afg",
                 OperationClass.DANGEROUS_WRITE,
                 session.approval,
             )
+        # 設定項目の静的検証も接続前に済ませる(承認が無いのに接続
+        # してから enable_afg で失敗する、という中途半端な実行に
+        # しない)
+        configure = _afg_configure_args(args)
+        if len(configure) > 1:
+            validate_tool_args(session, "configure_afg", configure)
 
 
 def execute(

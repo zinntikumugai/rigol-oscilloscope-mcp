@@ -285,10 +285,11 @@ def validate_tool_args(
 ) -> None:
     """dispatch 前の引数検査(SCPI は送らない)。
 
+    承認判定(実効クラス)は引数検証より先に行う: RESTRICTED /
+    DANGEROUS な呼び方と昇格する呼び方(impedance="50")は、フラグが
+    無ければ引数の正しさ以前に APPROVAL_REQUIRED で弾く。そのうえで、
     引数名がメソッドのシグネチャに無いもの・必須引数の欠落・型注釈に
-    合わない値を INVALID_PARAMETER で弾く。昇格する呼び方
-    (impedance="50")は承認判定に通し、フラグが無ければ
-    APPROVAL_REQUIRED で弾く。接続前に呼べる静的検証であり、
+    合わない値を INVALID_PARAMETER で弾く。接続前に呼べる静的検証であり、
     複合コマンド(setup)が「全項目を検証してから変更を始める」ためにも
     使う。値そのものの範囲・enum 検証は共通層(ControlService / driver)が
     実行時に担う(setup では `validate_setup_values` が同じ検証を適用前に
@@ -306,6 +307,13 @@ def validate_tool_args(
             "(unknown name, or not implemented in the CLI yet)",
             {"tool": tool},
         )
+    if approval is None:
+        approval = session.approval if session is not None else Approval()
+    # 承認判定(実効クラス・引数依存の昇格込み)は引数検証より先に行う。
+    # この関数を直接通る経路(setup のセクション検証など)でも、未承認の
+    # 呼び出しが引数エラーの詳細ではなく APPROVAL_REQUIRED で弾かれる
+    # 不変条件を、呼び出し側の前段チェックに頼らず関数自体で満たす
+    check_effective_approval(tool, args, approval)
     method = getattr(CliSession, method_name)
     params = {
         name: param
@@ -347,8 +355,9 @@ def validate_tool_args(
                 {"tool": tool, "argument": name, "value": repr(value)},
             )
     _check_not_empty_request(tool, args)
-    if approval is None:
-        approval = session.approval if session is not None else Approval()
+    # 昇格の承認判定は冒頭の check_effective_approval で済んでいる。
+    # ここでは文字列でない impedance の型拒否(昇格とは数えず、型エラー
+    # として弾く分)を担う
     check_escalation(tool, args, approval)
 
 
