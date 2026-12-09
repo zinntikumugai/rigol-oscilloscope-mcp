@@ -122,6 +122,37 @@ def test_call_bad_json_args(manager: ConnectionManager, config: Config) -> None:
     assert result["code"] == "INVALID_PARAMETER"
 
 
+def test_call_dangerous_tool_bad_json_still_approval_required(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """DANGEROUS 固定 Tool は --args の JSON が壊れていても承認不足が先。
+
+    enable_afg は引数に依存せず DANGEROUS 固定クラスなので、Tool 名
+    だけで承認判定できる。JSON パースエラー(INVALID_PARAMETER)では
+    なく APPROVAL_REQUIRED(終了コード 2)を返し、接続もしない。
+    """
+    code, result = run_cli(manager, config, "call", "enable_afg", "--args", "{oops")
+    assert code == 2
+    assert result["error"] is True
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert result["detail"]["required_flag"] == "--allow-dangerous"
+    assert result["detail"]["scpi_sent"] is False
+    assert manager.status().connected is False
+
+
+def test_call_restricted_tool_bad_json_still_approval_required(
+    manager: ConnectionManager, config: Config
+) -> None:
+    """RESTRICTED 固定 Tool でも、壊れた JSON より承認不足が先に返る。"""
+    code, result = run_cli(manager, config, "call", "restore_setup", "--args", "{oops")
+    assert code == 2
+    assert result["error"] is True
+    assert result["code"] == "APPROVAL_REQUIRED"
+    assert result["detail"]["required_flag"] == "--allow-restricted"
+    assert result["detail"]["scpi_sent"] is False
+    assert manager.status().connected is False
+
+
 @pytest.mark.parametrize("raw", ["[]", "null", "false", "0", '"text"', "[1]"])
 def test_call_non_object_args_rejected(
     manager: ConnectionManager, config: Config, raw: str

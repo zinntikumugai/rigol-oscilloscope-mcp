@@ -383,6 +383,37 @@ def check_effective_approval(
         raise approval_error(tool, eff_class, escalated=eff_class is not base_class)
 
 
+#: 引数依存で実効クラスが変わり得る Tool(現行では configure_channel の
+#: impedance 昇格のみ)。これらだけは実効クラスの判定に引数が要るため、
+#: 承認判定は引数読みの後になることが避けられない。それ以外の Tool は
+#: 名前だけでクラスが確定する(固定クラス)。
+ESCALATING_TOOLS: frozenset[str] = frozenset({"configure_channel"})
+
+
+def check_fixed_class_approval(tool: str, approval: Approval) -> None:
+    """固定クラス Tool の承認判定を、引数読みより前に行う部品。
+
+    RESTRICTED / DANGEROUS 固定の Tool は、クラスが Tool 名だけで
+    確定する。`call` の事前検証が --args の読み取り・JSON パースより
+    先にこれを呼ぶことで、JSON が壊れていてもフラグが無ければ
+    APPROVAL_REQUIRED を先に返せる(未承認の呼び出しに引数エラーの
+    詳細を返さない、「承認判定は引数処理より先」の原則)。
+
+    対象外:
+    - 格上げ規則を持つ Tool(ESCALATING_TOOLS): 実効クラスが引数依存
+      のため、引数読み後の check_effective_approval に委ねる
+    - raw_scpi: 承認フラグでも開かない恒久無効であり、
+      validate_static_call が恒久無効として弾く
+    - dispatch 表に無い Tool(未知の名前を含む): 従来どおり
+      validate_static_call が「CLI で使えない」として弾く
+    """
+    if tool in ESCALATING_TOOLS or tool == "raw_scpi":
+        return
+    if DISPATCH.get(tool) is None:
+        return
+    check_approval(tool, classify(tool), approval)
+
+
 def validate_static_call(
     tool: str, args: dict, approval: Approval | None = None
 ) -> None:

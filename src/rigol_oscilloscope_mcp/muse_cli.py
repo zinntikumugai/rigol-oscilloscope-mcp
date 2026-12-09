@@ -41,6 +41,7 @@ from .cli_dispatch import (
     call_tool,
     check_approval,
     check_effective_approval,
+    check_fixed_class_approval,
     validate_setup_values,
     validate_static_call,
     validate_tool_args,
@@ -473,7 +474,8 @@ _COMMANDS: dict[str, Callable[[CliSession, argparse.Namespace], dict]] = {
 def _prevalidate(args: argparse.Namespace, session: CliSession) -> None:
     """ロック取得・接続の前に済ませられる検証をここで終わらせる。
 
-    - call: --args の JSON 読みと静的検証(Tool の有無・承認クラス・
+    - call: 固定クラス Tool の承認判定(--args の読みより先)、
+      --args の JSON 読みと静的検証(Tool の有無・承認クラス・
       引数名/必須/型/昇格)
     - setup: --set の読みとセクション単位の静的検証
     - afg: 出力 ON の承認判定(引数処理より先)と、設定項目の静的検証
@@ -485,6 +487,13 @@ def _prevalidate(args: argparse.Namespace, session: CliSession) -> None:
     要るため対象外(setup は接続後に validate_setup_values が担う)。
     """
     if args.command == "call":
+        # 固定クラス Tool の承認判定は --args の読み取り・JSON パース
+        # より先に行う(クラスが Tool 名だけで確定するため、壊れた
+        # JSON でも未承認なら APPROVAL_REQUIRED が先に返る)。格上げ
+        # 規則を持つ Tool は実効クラスが引数依存でこの時点では判定
+        # できないため対象外とし、パース後の validate_static_call で
+        # 判定する(check_fixed_class_approval の docstring 参照)
+        check_fixed_class_approval(args.tool, session.approval)
         tool_args = _parse_call_args(args)
         validate_static_call(args.tool, tool_args, session.approval)
         args.parsed_tool_args = tool_args
