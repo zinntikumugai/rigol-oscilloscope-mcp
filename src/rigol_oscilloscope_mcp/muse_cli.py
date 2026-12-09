@@ -10,21 +10,28 @@ MCP サーバー(server.py)がプロセス内に接続状態と confirm トー�
 - 0: 正常
 - 1: 機器・パラメータ等のエラー(結果 JSON に機械可読エラーを含む)
 - 2: 承認不足(後続 PR で導入する RESTRICTED / DANGEROUS 用。本 PR では未使用)
+
+機器は単一セッション前提なので、実行全体をホスト上のロックファイルで
+直列化する(flock)。ロックが取れなければ待たずに SCOPE_BUSY を返す
+(設計書 §5.2-3)。このロックで防げるのは CLI 同士の競合だけで、手元で
+動かす MCP サーバーとの同時アクセスは運用ルールで避ける。
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import json
 import math
 import os
 import signal
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from pathlib import Path
 from typing import Any
 
-from .cli_dispatch import CliSession, call_tool
+from .cli_dispatch import CliSession, call_tool, validate_tool_args
 from .config import Config, load_config
 from .errors import ErrorCode, ScopeError
 from .safety import AuditLogger
@@ -35,6 +42,46 @@ FAKE_ENV_VAR = "RIGOL_MCP_FAKE"
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 DEFAULT_TIMEOUT_S = 120.0
+
+#: 実行直列化ロックの置き場所を上書きする環境変数
+LOCK_ENV_VAR = "RIGOL_MUSE_LOCK_FILE"
+
+
+def _default_lock_path(env: Mapping[str, str] | None = None) -> Path:
+    """ロックファイルの既定パス(監査ログと同じ XDG state 配下の流儀)。"""
+    env = os.environ if env is None else env
+    override = env.get(LOCK_ENV_VAR)
+    if override:
+        return Path(override).expanduser()
+    state_home = env.get("XDG_STATE_HOME") or "~/.local/state"
+    return (
+        Path(state_home).expanduser()
+        / "rigol-oscilloscope-mcp"
+        / "rigol-muse.lock"
+    )
+
+
+@contextlib.contextmanager
+def _device_lock(path: Path) -> Iterator[None]:
+    """機器アクセスの排他ロックを取る。取れなければ SCOPE_BUSY で即座に失敗。
+
+    待つことはしない(キューで黙って溜まるより、呼び出し側が即座に
+    「使用中」と伝えられる方がよい、という設計書 §5.2-3 の判断)。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ScopeError(
+                "SCOPE_BUSY",
+                "another rigol-muse run is using the device; retry later",
+                {"lock_file": str(path)},
+            ) from None
+        yield
+    finally:
+        os.close(fd)  # fd を閉じればロックは解放される
 
 
 def _fake_enabled(env: Mapping[str, str] | None = None) -> bool:
@@ -163,11 +210,104 @@ def _cmd_capture(session: CliSession, args: argparse.Namespace) -> dict:
     return result
 
 
+def _cmd_restore_point(session: CliSession, args: argparse.Namespace) -> dict:
+    """変更前の退避を単独で行う(restore_setup で戻せる .stp を保存する)。"""
+    return {"restore_point": session.save_setup(path=args.path)}
+
+
+#: setup の --set で指定できるセクション → 対応する configure Tool。
+#: 適用順はこの定義順(channel → timebase → trigger → acquisition)
+_SETUP_SECTIONS: dict[str, str] = {
+    "channel": "configure_channel",
+    "timebase": "configure_timebase",
+    "trigger": "configure_trigger",
+    "acquisition": "configure_acquisition",
+}
+
+
+def _cmd_setup(session: CliSession, args: argparse.Namespace) -> dict:
+    """設定変更をまとめて行う: 検証 → 変更前 state → 退避 → 適用 → 変更後 state。
+
+    全セクションの引数を検証し終えるまでは SCPI を1つも送らない
+    (途中のセクションだけ適用された状態を作らない)。退避(save_setup)は
+    既定で取り、--no-restore-point で省略できる。退避先は結果に含める
+    ので、戻すときは restore_setup(PR-3 の承認フロー)で使える。
+    """
+    raw = sys.stdin.read() if args.set == "-" else args.set
+    try:
+        spec = json.loads(raw) if raw else {}
+    except json.JSONDecodeError as exc:
+        raise ScopeError(
+            ErrorCode.INVALID_PARAMETER,
+            f"--set is not valid JSON: {exc}",
+            {},
+        ) from exc
+    if not isinstance(spec, dict) or not spec:
+        raise ScopeError(
+            ErrorCode.INVALID_PARAMETER,
+            "--set must be a non-empty JSON object with sections: "
+            + ", ".join(_SETUP_SECTIONS),
+            {},
+        )
+    unknown_sections = sorted(set(spec) - set(_SETUP_SECTIONS))
+    if unknown_sections:
+        raise ScopeError(
+            ErrorCode.INVALID_PARAMETER,
+            f"unknown setup sections: {unknown_sections} "
+            f"(allowed: {sorted(_SETUP_SECTIONS)})",
+            {"sections": unknown_sections},
+        )
+    plan: list[tuple[str, dict]] = []
+    for section, tool in _SETUP_SECTIONS.items():
+        if section not in spec:
+            continue
+        tool_args = spec[section]
+        if not isinstance(tool_args, dict):
+            raise ScopeError(
+                ErrorCode.INVALID_PARAMETER,
+                f"setup section {section!r} must be a JSON object",
+                {"section": section},
+            )
+        # 引数名と昇格(impedance="50" 等)を、変更を始める前に全件検証する
+        validate_tool_args(session, tool, tool_args)
+        plan.append((tool, tool_args))
+
+    result: dict[str, Any] = {"before": session.get_state()}
+    if not args.no_restore_point:
+        result["restore_point"] = session.save_setup()
+    applied: dict[str, Any] = {}
+    for tool, tool_args in plan:
+        applied[tool] = call_tool(session, tool, tool_args)
+    result["applied"] = applied
+    result["after"] = session.get_state()
+    return result
+
+
+def _cmd_acquire(session: CliSession, args: argparse.Namespace) -> dict:
+    """取り込み制御(run / stop / single / force_trigger)+ 結果の状態確認。"""
+    if args.action == "run":
+        outcome = session.run()
+    elif args.action == "stop":
+        outcome = session.stop()
+    elif args.action == "single":
+        outcome = session.single(args.wait_s)
+    else:  # force_trigger(argparse の choices で保証される)
+        outcome = session.force_trigger(args.wait_s)
+    return {
+        "action": args.action,
+        "result": outcome,
+        "acquisition": session.get_acquisition_state(),
+    }
+
+
 _COMMANDS: dict[str, Callable[[CliSession, argparse.Namespace], dict]] = {
     "call": _cmd_call,
     "inspect": _cmd_inspect,
     "measure": _cmd_measure,
     "capture": _cmd_capture,
+    "setup": _cmd_setup,
+    "acquire": _cmd_acquire,
+    "restore-point": _cmd_restore_point,
 }
 
 
@@ -181,10 +321,12 @@ def execute(
     *,
     config: Config | None = None,
     manager: ConnectionManager | None = None,
+    lock_path: Path | None = None,
 ) -> tuple[int, dict]:
     """CLI を1回実行し、(終了コード, 結果 dict) を返す。stdout には触らない。
 
-    テストからは config / manager を注入できる(FakeScope の差し替え)。
+    テストからは config / manager / lock_path を注入できる(FakeScope の
+    差し替えと、ロックファイルの隔離)。
     """
     parser = _build_parser()
     try:
@@ -246,7 +388,13 @@ def execute(
         if resolved_manager is None:
             resolved_manager = _build_manager(resolved_config)
         session = CliSession(resolved_config, resolved_manager)
-        result = _run_with_timeout(args.timeout_s, work)
+        # 接続から切断までをロックで直列化する。パラメータ検証はロックの
+        # 外で済ませてあるので、不正な呼び出しが機器を占有することはない
+        resolved_lock_path = (
+            lock_path if lock_path is not None else _default_lock_path()
+        )
+        with _device_lock(resolved_lock_path):
+            result = _run_with_timeout(args.timeout_s, work)
     except _OverallTimeout:
         if resolved_manager is not None:
             try:
@@ -331,6 +479,47 @@ def _build_parser() -> argparse.ArgumentParser:
         "analysis re-reads the waveform, so on a running acquisition it may "
         "cover a different acquisition than the saved waveform",
     )
+
+    p_setup = sub.add_parser(
+        "setup",
+        help="apply channel/timebase/trigger/acquisition settings in one run "
+        "(state before/after and a restore point are included)",
+    )
+    p_setup.add_argument(
+        "--set",
+        required=True,
+        help="JSON object with sections channel/timebase/trigger/acquisition, "
+        "each an arguments object for the matching configure tool; "
+        "'-' reads from stdin",
+    )
+    p_setup.add_argument(
+        "--no-restore-point",
+        action="store_true",
+        help="do not save a setup backup (save_setup) before changing settings",
+    )
+
+    p_acquire = sub.add_parser(
+        "acquire", help="run / stop / single / force_trigger in one run"
+    )
+    p_acquire.add_argument(
+        "--action",
+        required=True,
+        choices=["run", "stop", "single", "force_trigger"],
+    )
+    p_acquire.add_argument(
+        "--wait-s",
+        type=float,
+        help="for single / force_trigger: wait up to this many seconds "
+        "for the acquisition to complete",
+    )
+
+    p_restore = sub.add_parser(
+        "restore-point",
+        help="save the current setup to a file (restore later with "
+        "restore_setup)",
+    )
+    p_restore.add_argument("--path", help="directory or file path")
+
     return parser
 
 
