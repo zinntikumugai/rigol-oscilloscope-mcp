@@ -239,3 +239,103 @@ def test_main_messages_are_english(dummy_repo: Path, capsys: pytest.CaptureFixtu
     assert captured.out.startswith("OK:")
     assert captured.out.isascii()
     assert captured.err.isascii()
+
+
+def test_bump_fails_closed_on_prerelease_ref(dummy_repo: Path):
+    # プレリリース付き @v1.2.3-rc1 は現在版として扱わず、@v1.3.0-rc1 の
+    # ような存在しないタグ参照に書き換えず想定外として検出すること
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "uvx --from git+https://example.invalid/repo@v1.2.3-rc1\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(bump_version.BumpError):
+        bump_version.bump(dummy_repo, NEW)
+    assert bump_version.current_version(dummy_repo) == OLD
+    assert "@v1.2.3-rc1" in (dummy_repo / "README.md").read_text(encoding="utf-8")
+
+
+def test_bump_fails_closed_on_build_ref(dummy_repo: Path):
+    # ビルドメタデータ付き @v1.2.3+build も同様に想定外として検出すること
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "uvx --from git+https://example.invalid/repo@v1.2.3+build\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(bump_version.BumpError):
+        bump_version.bump(dummy_repo, NEW)
+    assert bump_version.current_version(dummy_repo) == OLD
+    assert "@v1.2.3+build" in (dummy_repo / "README.md").read_text(encoding="utf-8")
+
+
+def test_check_detects_prerelease_ref(dummy_repo: Path):
+    # --check 側もプレリリース付き参照を現在版と一致扱いしないこと
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("@v1.2.3", "@v1.2.3-rc1", 1),
+        encoding="utf-8",
+    )
+
+    problems = bump_version.check(dummy_repo)
+    assert any("README.md" in p for p in problems)
+
+
+def test_check_detects_build_ref(dummy_repo: Path):
+    # --check 側もビルドメタデータ付き参照を現在版と一致扱いしないこと
+    path = dummy_repo / "README.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("@v1.2.3", "@v1.2.3+build", 1),
+        encoding="utf-8",
+    )
+
+    problems = bump_version.check(dummy_repo)
+    assert any("README.md" in p for p in problems)
+
+
+def test_bump_fails_closed_on_suffixed_version_field(dummy_repo: Path):
+    # version フィールドの値そのものが 1.2.3-rc1 の場合は、現在の版数と
+    # して不正であり fail-closed にエラーにすること
+    path = dummy_repo / ".codex-plugin/plugin.json"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            '"version": "1.2.3"', '"version": "1.2.3-rc1"'
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(bump_version.BumpError):
+        bump_version.bump(dummy_repo, NEW)
+    assert bump_version.current_version(dummy_repo) == OLD
+
+
+def test_check_detects_suffixed_version_field(dummy_repo: Path):
+    path = dummy_repo / ".codex-plugin/plugin.json"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            '"version": "1.2.3"', '"version": "1.2.3+build"'
+        ),
+        encoding="utf-8",
+    )
+
+    problems = bump_version.check(dummy_repo)
+    assert any(".codex-plugin/plugin.json" in p for p in problems)
+
+
+def test_suffixed_pyproject_version_is_invalid(dummy_repo: Path):
+    # pyproject の版数自体が 1.2.3-rc1 なら現在の版数として不正とし、
+    # bump はエラー、--check は不一致として報告すること
+    path = dummy_repo / "pyproject.toml"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            'version = "1.2.3"', 'version = "1.2.3-rc1"'
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(bump_version.BumpError):
+        bump_version.bump(dummy_repo, NEW)
+    assert bump_version.check(dummy_repo)

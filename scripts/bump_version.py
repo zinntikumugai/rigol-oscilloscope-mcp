@@ -27,18 +27,23 @@ from pathlib import Path
 
 SEMVER = r"\d+\.\d+\.\d+"
 SEMVER_RE = re.compile(rf"^{SEMVER}$")
-# 版数の直後に版数文字(数字またはピリオド)が続く場合は一致させない境界。
-# @v1.2.3.5 のような長い版数を現在版 1.2.3 と部分一致させて書き換えて
-# しまう(参照が化ける)のを防ぐ。検出側は AT_REF_LOOSE_RE で広く拾い、
-# 境界で終わらない参照も想定外として fail-closed にする。
-SEMVER_END = r"(?![\d.])"
+# 版数の直後に版数を延長する文字(数字、ピリオド、プレリリース/ビルドの
+# サフィックスを開始・継続する - + 英数字)が続く場合は一致させない境界。
+# @v1.2.3.5 のような長い版数や @v1.2.3-rc1 / @v1.2.3+build のような
+# サフィックス付き参照を現在版 1.2.3 と部分一致させて書き換えてしまう
+# (存在しないタグ参照に化ける)のを防ぐ。検出側は各 LOOSE パターンで
+# サフィックス込みの値を広く拾い、想定外として fail-closed にする。
+SEMVER_END = r"(?![\d.+\-A-Za-z])"
 AT_REF_RE = re.compile(rf"@v({SEMVER}){SEMVER_END}")
-AT_REF_LOOSE_RE = re.compile(r"@v(\d+(?:\.\d+)+)")
+AT_REF_LOOSE_RE = re.compile(r"@v(\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?)")
 JSON_VERSION_RE = re.compile(rf'"version"\s*:\s*"({SEMVER}){SEMVER_END}"')
+JSON_VERSION_LOOSE_RE = re.compile(r'"version"\s*:\s*"([^"]*)"')
 TOML_VERSION_RE = re.compile(rf'(?m)^version\s*=\s*"({SEMVER}){SEMVER_END}"$')
+TOML_VERSION_LOOSE_RE = re.compile(r'(?m)^version\s*=\s*"([^"]*)"')
 DUNDER_VERSION_RE = re.compile(
     rf'^__version__\s*=\s*"({SEMVER}){SEMVER_END}"$', re.MULTILINE
 )
+DUNDER_VERSION_LOOSE_RE = re.compile(r'^__version__\s*=\s*"([^"]*)"', re.MULTILINE)
 
 PACKAGE_NAME = "rigol-oscilloscope-mcp"
 
@@ -66,7 +71,12 @@ def current_version(root: Path) -> str:
     if not pyproject.is_file():
         raise BumpError(f"pyproject.toml not found: {pyproject}")
     data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-    return data["project"]["version"]
+    version = data["project"]["version"]
+    if not SEMVER_RE.match(version):
+        raise BumpError(
+            f"invalid current version in pyproject.toml: {version!r} (expected X.Y.Z)"
+        )
+    return version
 
 
 def _distinct(pattern: re.Pattern[str], text: str) -> list[str]:
@@ -74,7 +84,12 @@ def _distinct(pattern: re.Pattern[str], text: str) -> list[str]:
 
 
 def _replace_field(
-    rel: str, pattern: re.Pattern[str], text: str, old: str, new: str
+    rel: str,
+    pattern: re.Pattern[str],
+    loose: re.Pattern[str],
+    text: str,
+    old: str,
+    new: str,
 ) -> tuple[str, int]:
     """版数フィールドのパターンを検証しつつ置換する。
 
@@ -84,7 +99,8 @@ def _replace_field(
     found = _distinct(pattern, text)
     if found != [old]:
         raise BumpError(
-            f"{rel}: unexpected version field value(s): {found} (expected: [{old!r}])"
+            f"{rel}: unexpected version field value(s): {_distinct(loose, text)} "
+            f"(expected: [{old!r}])"
         )
     count = len(pattern.findall(text))
     return pattern.sub(lambda m: m.group(0).replace(old, new), text), count
@@ -119,8 +135,8 @@ def _replace_uv_lock(rel: str, text: str, old: str, new: str) -> tuple[str, int]
     found = TOML_VERSION_RE.findall(chunk)
     if found != [old]:
         raise BumpError(
-            f"{rel}: unexpected version for package {PACKAGE_NAME}: {found} "
-            f"(expected: [{old!r}])"
+            f"{rel}: unexpected version for package {PACKAGE_NAME}: "
+            f"{TOML_VERSION_LOOSE_RE.findall(chunk)} (expected: [{old!r}])"
         )
     chunks[hits[0]] = TOML_VERSION_RE.sub(f'version = "{new}"', chunk, count=1)
     return "[[package]]".join(chunks), 1
@@ -129,13 +145,15 @@ def _replace_uv_lock(rel: str, text: str, old: str, new: str) -> tuple[str, int]
 def _transform(rel: str, kinds: frozenset[str], text: str, old: str, new: str) -> tuple[str, int]:
     total = 0
     if "toml_version" in kinds:
-        text, n = _replace_field(rel, TOML_VERSION_RE, text, old, new)
+        text, n = _replace_field(rel, TOML_VERSION_RE, TOML_VERSION_LOOSE_RE, text, old, new)
         total += n
     if "dunder_version" in kinds:
-        text, n = _replace_field(rel, DUNDER_VERSION_RE, text, old, new)
+        text, n = _replace_field(
+            rel, DUNDER_VERSION_RE, DUNDER_VERSION_LOOSE_RE, text, old, new
+        )
         total += n
     if "json_version" in kinds:
-        text, n = _replace_field(rel, JSON_VERSION_RE, text, old, new)
+        text, n = _replace_field(rel, JSON_VERSION_RE, JSON_VERSION_LOOSE_RE, text, old, new)
         total += n
     if "uv_lock" in kinds:
         text, n = _replace_uv_lock(rel, text, old, new)
@@ -191,17 +209,17 @@ def check(root: Path) -> list[str]:
         if "toml_version" in kinds:
             if _distinct(TOML_VERSION_RE, text) != [current]:
                 problems.append(
-                    f"{rel}: version field does not match {current}: {_distinct(TOML_VERSION_RE, text)}"
+                    f"{rel}: version field does not match {current}: {_distinct(TOML_VERSION_LOOSE_RE, text)}"
                 )
         if "dunder_version" in kinds:
             if _distinct(DUNDER_VERSION_RE, text) != [current]:
                 problems.append(
-                    f"{rel}: __version__ does not match {current}: {_distinct(DUNDER_VERSION_RE, text)}"
+                    f"{rel}: __version__ does not match {current}: {_distinct(DUNDER_VERSION_LOOSE_RE, text)}"
                 )
         if "json_version" in kinds:
             if _distinct(JSON_VERSION_RE, text) != [current]:
                 problems.append(
-                    f"{rel}: version field does not match {current}: {_distinct(JSON_VERSION_RE, text)}"
+                    f"{rel}: version field does not match {current}: {_distinct(JSON_VERSION_LOOSE_RE, text)}"
                 )
         if "uv_lock" in kinds:
             chunks = text.split("[[package]]")
@@ -210,8 +228,13 @@ def check(root: Path) -> list[str]:
             ]
             found = TOML_VERSION_RE.findall(self_chunks[0]) if len(self_chunks) == 1 else []
             if found != [current]:
+                loose = (
+                    TOML_VERSION_LOOSE_RE.findall(self_chunks[0])
+                    if len(self_chunks) == 1
+                    else []
+                )
                 problems.append(
-                    f"{rel}: package version does not match {current}: {found}"
+                    f"{rel}: package version does not match {current}: {loose}"
                 )
         if "at_ref" in kinds:
             if _distinct(AT_REF_LOOSE_RE, text) != [current]:
