@@ -7,6 +7,8 @@ Rigol製オシロスコープをSCPI経由で操作するMCPサーバー(Python)
 ```bash
 mise install                  # Python + uv(バージョンはmise管理、依存はuv管理)
 uv sync                       # 依存解決(dev含む)
+uv run python scripts/bump_version.py 0.2.2   # リリース時: 版数を全対象(pyproject/__version__/uv.lock/プラグイン/README等)へ一括反映
+uv run python scripts/bump_version.py --check # 版数の整合検証(pyprojectを正とする。不一致は非ゼロ終了)
 uv run pytest                 # ユニットテスト全件(実機不要、FakeScopeで完結)
 uv run pytest tests/test_xxx.py -v          # 単一ファイル
 RIGOL_MCP_FAKE=1 uv run rigol-oscilloscope-mcp   # 実機なしでstdio起動(FakeScope接続)
